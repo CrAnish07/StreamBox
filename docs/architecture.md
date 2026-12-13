@@ -1,0 +1,108 @@
+# StreamBox MVP: architecture and requirements
+
+## Product goal
+
+A user uploads a video file and receives a unique browser page that plays an adaptive-bitrate HLS stream. The original upload is private to the service; playback assets are served through a stable URL. Authentication, public discovery, live broadcasting, and advanced editing are outside the first MVP.
+
+## Protocol decisions
+
+- **HLS is the playback format.** The worker creates a master playlist, variant playlists, and media segments. Browsers use native HLS where available; hls.js supplies playback on browsers that need Media Source Extensions.
+- **RTSP is not needed for uploaded files.** It is commonly used to ingest a live camera or encoder stream. Add it later only if live input becomes a product requirement; it would need a distinct ingest and recording pipeline.
+- **ABR is a packaging and player behavior.** The worker produces multiple renditions and the player selects a suitable rendition as bandwidth changes. The MVP can use a small fixed ladder and cap output resolution at the source resolution.
+
+## MVP user flow
+
+1. The browser requests an upload and sends the file to the API (multipart for the simplest local MVP).
+2. The API creates a video record and stores the original file, then returns a processing job ID.
+3. A separate worker claims pending jobs, probes the source, transcodes it with FFmpeg, and writes HLS output.
+4. The worker updates the record to `ready` or `failed` with a safe error summary.
+5. The browser polls the video status endpoint. When ready, the UI shows a shareable `/watch/{public_id}` URL.
+6. The watch page fetches public playback metadata and plays the master playlist.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  U[Uploader browser] -->|POST video| API[HTTP API]
+  API --> DB[(Relational database)]
+  API --> ORIG[(Original file storage)]
+  API -->|pending job| DB
+  W[Worker process] -->|claim / update job| DB
+  W -->|read source| ORIG
+  W -->|FFmpeg transcode + HLS package| HLS[(HLS output storage)]
+  V[Viewer browser] -->|GET /watch/{id}| WEB[Web app]
+  WEB -->|GET playback metadata| API
+  V -->|master + variants + segments| CDN[Static file server / CDN]
+  CDN --> HLS
+```
+
+### Component responsibilities
+
+- **Web app:** upload progress, processing state, video list/details, share page, HLS player, copy-link action.
+- **API:** validate requests, stream uploads to storage, create video/job records, expose status and playback metadata, enforce ownership for management operations.
+- **Database:** video metadata, processing state, storage keys, timestamps, and a simple durable job queue for the initial worker.
+- **Worker:** claim jobs safely, probe media, select renditions, run FFmpeg with timeouts/resource limits, publish output only after successful completion, and record failures.
+- **Storage:** local filesystem for development; object storage in a deployed service. Keep originals and generated HLS under separate prefixes. HLS files need HTTP range/CORS/cache configuration suitable for browser playback.
+- **Static delivery:** local static server in development; object storage behind a CDN in production. Keep media delivery off the API process.
+
+For a small MVP, the worker can poll and claim rows in the database; this avoids adding Redis/Celery before there is a scaling need. Use an atomic claim/lease with retry limits so two workers cannot process the same job and a crashed worker's job can be recovered. Move the queue to a dedicated broker if throughput, scheduling, or operational needs justify it.
+
+## API shape (initial proposal)
+
+- `POST /api/videos` — multipart upload; returns `{id, status}`.
+- `GET /api/videos/{id}` — owner-facing metadata and processing status.
+- `GET /api/videos` — owner's videos.
+- `GET /api/playback/{public_id}` — public playback metadata only when ready; returns the HLS master URL and title.
+- `DELETE /api/videos/{id}` — optional MVP endpoint; deletes/queues deletion of original and HLS output.
+- `GET /watch/{public_id}` — frontend route, not necessarily an API route.
+
+Use opaque, unguessable public IDs rather than sequential database IDs. Treat share links as bearer links in the MVP: anyone with the URL can view. Add revocation and access controls before promising private sharing.
+
+## Functional requirements
+
+1. Accept MP4 and MOV uploads; document maximum size and supported codecs/container limitations.
+2. Reject unsupported types, empty uploads, and files above the configured limit. Do not trust only the filename or browser MIME type; probe the actual media.
+3. Show upload progress, then processing state, completion, or a useful failure message.
+4. Store original media and produce an HLS master playlist, variant playlists, and segments.
+5. Generate lower-resolution renditions only when the source supports them; avoid upscaling.
+6. Provide a stable unique watch URL and play on current desktop and mobile browsers using native HLS or hls.js.
+7. Provide owner listing and status, with clear separation between owner endpoints and public playback endpoints.
+8. Make retries safe and avoid exposing local paths, FFmpeg command lines, or internal errors to viewers.
+
+## Non-functional requirements and safeguards
+
+- **Reliability:** durable job state, worker lease/heartbeat, bounded retries, idempotent output paths, and cleanup of partial output after failure.
+- **Resource limits:** upload size, processing timeout, concurrent jobs, per-job CPU/memory/disk limits, and a cap on input duration/resolution for the MVP.
+- **Security:** authentication for upload and management; authorization checks on every owner endpoint; random public IDs; safe generated filenames; rate limits; FFmpeg runs without shell interpolation and with restricted filesystem/network access.
+- **Storage lifecycle:** define retention and deletion behavior for source files, HLS output, and failed jobs before production launch.
+- **Observability:** structured job logs, processing duration, failure reason category, queue depth, and storage usage. Do not log sensitive upload contents.
+- **Playback:** correct MIME types, byte-range support as applicable, CORS for the web origin, and cache headers for immutable segments. Playlists should have a cache strategy consistent with whether output can change.
+
+## Rendition and packaging approach
+
+Start with a conservative H.264/AAC HLS ladder, for example 480p and 720p, with bitrate and frame-rate limits selected after testing representative source files. Only create a rendition when the input is taller than its target. Use a master playlist with accurate bandwidth/resolution metadata. The exact codecs, segment duration, and ladder should be validated against target devices and expected network/storage costs before production; avoid promising that every arbitrary MP4/MOV codec is supported.
+
+## Backend language choice
+
+Go can serve a high-concurrency API efficiently, but FFmpeg performs the expensive media work in its own process, so Go does not make transcoding materially faster. For this MVP, choose the language the team can build and operate confidently:
+
+- **FastAPI + Python worker:** quickest path for a media-processing MVP; convenient FFmpeg orchestration and validation ecosystem.
+- **Go API + worker:** good fit if the team already prefers Go and wants one compiled service/toolchain; still shells out to FFmpeg.
+- **Split stack:** possible, but adds deployment and maintenance overhead without a clear MVP benefit.
+
+Recommendation: start with FastAPI and a separate Python worker unless Go is already the team's stronger stack. Keep the API and worker boundaries clear so either can be replaced later. Do not introduce Redis/Celery until measured job volume or operational requirements call for a real broker.
+
+## Suggested implementation phases
+
+1. **Design validation:** confirm target upload size/duration, user/account model, sharing expectations, hosting/storage budget, and target browser/device support.
+2. **Local vertical slice:** upload one file, persist metadata, process with FFmpeg, play HLS from a watch page.
+3. **MVP hardening:** authentication, ownership, worker recovery/retries, input/resource limits, deletion, and useful errors.
+4. **Deployment:** object storage, CDN/static delivery, HTTPS, monitoring, backups, and operational limits.
+5. **Scale only from evidence:** add a broker, multiple workers, resumable/direct-to-object-storage uploads, or live RTSP ingest when usage requires them.
+
+## Decisions to confirm before implementation
+
+- Is the service single-user/private initially, or should users create accounts and manage their own videos?
+- What maximum upload size and duration should the MVP support?
+- Should anyone with the share link be able to watch, or should playback require sign-in/password?
+- Where will the first deployment run, and what storage/bandwidth budget is acceptable?
