@@ -56,6 +56,10 @@ For a small MVP, the worker can poll and claim rows in the database; this avoids
 - `DELETE /api/videos/{id}` — optional MVP endpoint; deletes/queues deletion of original and HLS output.
 - `GET /watch/{public_id}` — frontend route, not necessarily an API route.
 
+### Implemented contract so far
+
+- `POST /api/videos` accepts multipart fields `file` (required) and `title` (optional). It stores an upload under a generated local key, checks that `ffprobe` can read an MP4/MOV-family container with a video stream, creates a queued video and pending processing job, and returns HTTP 202 with `{id, status}`. The configured `MAX_UPLOAD_BYTES` limit applies. This endpoint is not authenticated yet, so it is suitable only for the local single-user MVP.
+
 Use opaque, unguessable public IDs rather than sequential database IDs. Treat share links as bearer links in the MVP: anyone with the URL can view. Add revocation and access controls before promising private sharing.
 
 ## Functional requirements

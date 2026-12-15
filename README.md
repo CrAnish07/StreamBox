@@ -40,12 +40,13 @@ Prerequisites: Python 3.12+, Node.js 20+, Docker Compose, and FFmpeg. From the r
 1. Copy `.env.example` to `.env` and adjust values as needed.
 2. Start the local database with `docker compose up -d postgres`.
 3. Install the backend package with `python -m pip install -e ./backend`.
-4. Run the API with `uvicorn streambox.api.main:app --reload --app-dir backend/src`.
-5. In another terminal, install and run the web app with `cd apps/web && npm install && npm run dev`.
-6. Start the worker with `python -m streambox.worker` after the worker loop is implemented.
+4. Apply the database schema with `cd backend && alembic upgrade head`.
+5. Run the API with `uvicorn streambox.api.main:app --reload --app-dir backend/src`.
+6. In another terminal, install and run the web app with `cd apps/web && npm install && npm run dev`.
+7. Start the worker with `python -m streambox.worker` after the worker loop is implemented.
 
 The API and worker are intentionally separate processes. They will share configuration, domain models, and storage adapters from the same Python package.
 
 ## Current scaffold status
 
-This repository contains the initial project structure and app entry points. Upload handling, persistence, authentication, job claiming, FFmpeg processing, and playback are planned implementation work and are not wired up yet.
+Video and processing-job persistence plus multipart upload intake are implemented. Uploads are stored locally, probed with `ffprobe`, and recorded with a pending job. The worker, transcoding, authentication, owner listing, and playback are not wired up yet.
