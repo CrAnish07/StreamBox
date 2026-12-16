@@ -150,12 +150,40 @@ function UploadPage() {
   }
 
   async function copyShareLink(watchUrl: string) {
+    setError(null);
     try {
-      await navigator.clipboard.writeText(watchUrl);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(watchUrl);
+      } else if (!copyWithLegacyClipboard(watchUrl)) {
+        throw new Error("Clipboard access is unavailable");
+      }
       setCopied(true);
     } catch {
-      setError("Couldn't copy the link. You can open the watch page and copy its address.");
+      if (copyWithLegacyClipboard(watchUrl)) {
+        setCopied(true);
+        return;
+      }
+      setError("Couldn't copy the link. Open the watch page and copy its address, or use HTTPS for clipboard access.");
     }
+  }
+
+  function copyWithLegacyClipboard(value: string): boolean {
+    const input = document.createElement("textarea");
+    input.value = value;
+    input.setAttribute("readonly", "");
+    input.style.position = "fixed";
+    input.style.opacity = "0";
+    input.style.pointerEvents = "none";
+    document.body.appendChild(input);
+    input.select();
+    input.setSelectionRange(0, input.value.length);
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } finally {
+      document.body.removeChild(input);
+    }
+    return copied;
   }
 
   const statusText: Record<VideoStatus, string> = {
