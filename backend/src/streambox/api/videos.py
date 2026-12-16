@@ -21,6 +21,7 @@ class VideoStatusResponse(BaseModel):
     title: str
     status: str
     public_id: str | None = None
+    watch_url: str | None = None
     error_message: str | None = None
 
 
@@ -37,11 +38,17 @@ def read_video_status(video_id: uuid.UUID, session: Session = Depends(get_db)) -
     video = get_video_status(session, video_id)
     if video is None:
         raise HTTPException(status_code=404, detail="Video not found.")
+    public_id = video.public_id if video.status == "ready" else None
+    watch_url = None
+    if public_id is not None:
+        base_url = get_settings().public_web_base_url.rstrip("/")
+        watch_url = f"{base_url}/watch/{public_id}"
     return VideoStatusResponse(
         id=video.id,
         title=video.title,
         status=video.status,
-        public_id=video.public_id if video.status == "ready" else None,
+        public_id=public_id,
+        watch_url=watch_url,
         error_message=safe_failure_message(video),
     )
 

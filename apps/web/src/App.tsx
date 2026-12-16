@@ -8,6 +8,7 @@ type VideoInfo = {
   title: string;
   status: VideoStatus;
   public_id: string | null;
+  watch_url: string | null;
   error_message: string | null;
 };
 
@@ -125,6 +126,7 @@ function UploadPage() {
           title: title.trim() || file.name.replace(/\.[^.]+$/, ""),
           status: result.status,
           public_id: null,
+          watch_url: null,
           error_message: null,
         });
       } catch {
@@ -147,9 +149,9 @@ function UploadPage() {
     setUploading(false);
   }
 
-  async function copyShareLink(publicId: string) {
+  async function copyShareLink(watchUrl: string) {
     try {
-      await navigator.clipboard.writeText(`${window.location.origin}/watch/${publicId}`);
+      await navigator.clipboard.writeText(watchUrl);
       setCopied(true);
     } catch {
       setError("Couldn't copy the link. You can open the watch page and copy its address.");
@@ -231,13 +233,13 @@ function UploadPage() {
                 {video?.error_message ?? pollError}
               </p>
             )}
-            {video?.status === "ready" && video.public_id && (
+            {video?.status === "ready" && video.watch_url && (
               <div className="share-actions">
-                <a className="watch-link" href={`/watch/${video.public_id}`}>Open watch page</a>
+                <a className="watch-link" href={video.watch_url}>Open watch page</a>
                 <button
                   className="secondary-button"
                   type="button"
-                  onClick={() => void copyShareLink(video.public_id!)}
+                  onClick={() => void copyShareLink(video.watch_url!)}
                 >
                   {copied ? "Link copied" : "Copy share link"}
                 </button>

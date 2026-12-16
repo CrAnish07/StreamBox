@@ -48,6 +48,25 @@ Prerequisites: Python 3.12+, Node.js 20+, Docker Compose, and FFmpeg. From the r
 
 The API and worker are intentionally separate processes. They share configuration, domain models, and storage adapters from the same Python package. Relative storage paths and `.env` are resolved from the repository root, regardless of the process working directory.
 
+### Test from another device on your LAN
+
+The default URLs use `localhost`, which works only on the computer running StreamBox. To test from another device on the same trusted network:
+
+1. Find the host computer's LAN IP (on macOS Wi-Fi, run `ipconfig getifaddr en0`).
+2. In `.env`, replace `192.168.1.23` below with that IP:
+
+   ```dotenv
+   WEB_ORIGIN=http://192.168.1.23:5173
+   MEDIA_HOST=0.0.0.0
+   MEDIA_BASE_URL=http://192.168.1.23:8001
+   PUBLIC_WEB_BASE_URL=http://192.168.1.23:5173
+   ```
+
+3. Restart the API and media server so they reload `.env`. Start Vite with `cd apps/web && npm run dev -- --host 0.0.0.0`.
+4. Allow inbound connections to ports `5173` and `8001` in the host firewall, then open `http://192.168.1.23:5173` on the other device.
+
+The watch link uses `PUBLIC_WEB_BASE_URL`, and the HLS playlist URL uses `MEDIA_BASE_URL`. Keep this setup on a trusted LAN: uploads and status endpoints do not require authentication. For access over the public internet, deploy behind a domain with HTTPS and add authentication before exposing upload or management endpoints. Do not port-forward the development servers directly to the internet.
+
 ## Current scaffold status
 
 Video and processing-job persistence, multipart upload intake, a separate polling worker, local HLS delivery, and the web upload/status/watch flow are implemented. The worker claims jobs from PostgreSQL, retries failures, and writes HLS output to local storage. Authentication and owner listing are not wired up yet.

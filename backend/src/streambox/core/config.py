@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     media_host: str = "127.0.0.1"
     media_port: int = 8_001
     media_base_url: str = "http://localhost:8001"
+    public_web_base_url: str = "http://localhost:5173"
     web_origin: str = "http://localhost:5173"
 
     model_config = SettingsConfigDict(
