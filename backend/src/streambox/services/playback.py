@@ -1,0 +1,17 @@
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from streambox.domain.models import Video, VideoStatus
+
+
+def get_ready_playback(session: Session, public_id: str) -> tuple[str, str] | None:
+    video = session.scalar(
+        select(Video).where(
+            Video.public_id == public_id,
+            Video.status == VideoStatus.READY.value,
+            Video.hls_prefix.is_not(None),
+        )
+    )
+    if video is None or video.hls_prefix is None:
+        return None
+    return video.title, video.hls_prefix

@@ -1,16 +1,27 @@
+import uuid
 from collections.abc import Generator
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from streambox.core.config import get_settings
 from streambox.core.database import SessionLocal
 from streambox.domain.models import Video
 from streambox.services.uploads import create_video_upload
+from streambox.services.videos import get_video_status, safe_failure_message
 from streambox.storage.local import UploadTooLargeError
 from streambox.transcoding.probe import InvalidMediaError
 
 router = APIRouter(prefix="/api/videos", tags=["videos"])
+
+
+class VideoStatusResponse(BaseModel):
+    id: uuid.UUID
+    title: str
+    status: str
+    public_id: str | None = None
+    error_message: str | None = None
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -19,6 +30,20 @@ def get_db() -> Generator[Session, None, None]:
         yield session
     finally:
         session.close()
+
+
+@router.get("/{video_id}", response_model=VideoStatusResponse)
+def read_video_status(video_id: uuid.UUID, session: Session = Depends(get_db)) -> VideoStatusResponse:
+    video = get_video_status(session, video_id)
+    if video is None:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    return VideoStatusResponse(
+        id=video.id,
+        title=video.title,
+        status=video.status,
+        public_id=video.public_id if video.status == "ready" else None,
+        error_message=safe_failure_message(video),
+    )
 
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED)

@@ -43,10 +43,11 @@ Prerequisites: Python 3.12+, Node.js 20+, Docker Compose, and FFmpeg. From the r
 4. Apply the database schema with `cd backend && alembic upgrade head`.
 5. Run the API with `uvicorn streambox.api.main:app --reload --app-dir backend/src`.
 6. In another terminal, install and run the web app with `cd apps/web && npm install && npm run dev`.
-7. Start the worker with `python -m streambox.worker` after the worker loop is implemented.
+7. Start the worker in a separate terminal with `cd backend && python -m streambox.worker`.
+8. Start local HLS delivery in a separate terminal with `cd backend && python -m streambox.media`.
 
-The API and worker are intentionally separate processes. They will share configuration, domain models, and storage adapters from the same Python package.
+The API and worker are intentionally separate processes. They share configuration, domain models, and storage adapters from the same Python package. Relative storage paths and `.env` are resolved from the repository root, regardless of the process working directory.
 
 ## Current scaffold status
 
-Video and processing-job persistence plus multipart upload intake are implemented. Uploads are stored locally, probed with `ffprobe`, and recorded with a pending job. The worker, transcoding, authentication, owner listing, and playback are not wired up yet.
+Video and processing-job persistence, multipart upload intake, a separate polling worker, local HLS delivery, and the web upload/status/watch flow are implemented. The worker claims jobs from PostgreSQL, retries failures, and writes HLS output to local storage. Authentication and owner listing are not wired up yet.

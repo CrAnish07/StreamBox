@@ -59,6 +59,10 @@ For a small MVP, the worker can poll and claim rows in the database; this avoids
 ### Implemented contract so far
 
 - `POST /api/videos` accepts multipart fields `file` (required) and `title` (optional). It stores an upload under a generated local key, checks that `ffprobe` can read an MP4/MOV-family container with a video stream, creates a queued video and pending processing job, and returns HTTP 202 with `{id, status}`. The configured `MAX_UPLOAD_BYTES` limit applies. This endpoint is not authenticated yet, so it is suitable only for the local single-user MVP.
+- `GET /api/videos/{id}` returns the video title and status. It exposes the opaque `public_id` only when processing succeeds and maps final failures to a safe user message. This endpoint is also unauthenticated for the local single-user MVP.
+- The separate `python -m streambox.worker` process polls PostgreSQL and claims one available job at a time using `FOR UPDATE SKIP LOCKED`. It retries up to `WORKER_MAX_ATTEMPTS`, reclaims expired leases, and runs FFmpeg with a bounded timeout and constrained threads. The initial local ladder creates up to 480p and 720p H.264/AAC HLS renditions without upscaling; input duration and dimensions are capped by configuration. Output is staged and checked before it is published under local HLS storage and the video is marked ready.
+- `GET /api/playback/{public_id}` returns the title and a master-playlist URL only for a ready video. A separate local static media process serves only the HLS storage directory with HLS MIME types, CORS, and cache headers; original uploads remain outside its document root.
+- The web app sends multipart uploads with progress, polls the video status endpoint, and exposes the bearer watch link after success. The watch page uses native HLS when available and hls.js in supported browsers.
 
 Use opaque, unguessable public IDs rather than sequential database IDs. Treat share links as bearer links in the MVP: anyone with the URL can view. Add revocation and access controls before promising private sharing.
 

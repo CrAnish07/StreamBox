@@ -1,5 +1,8 @@
+from streambox.services.processing_jobs import run_worker
+
+
 def main() -> None:
-    raise SystemExit("The processing worker has not been implemented yet.")
+    run_worker()
 
 
 if __name__ == "__main__":
