@@ -19,7 +19,8 @@ class Settings(BaseSettings):
     max_input_height: int = 2_160
     worker_poll_seconds: float = 2.0
     worker_max_attempts: int = 3
-    worker_lease_seconds: int = 7_200
+    worker_lease_seconds: int = 120
+    worker_heartbeat_seconds: int = 30
     transcode_timeout_seconds: int = 3_600
     media_host: str = "127.0.0.1"
     media_port: int = 8_001

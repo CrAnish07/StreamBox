@@ -31,4 +31,7 @@ media/
 # Editors and OS
 .DS_Store
 .idea/
-.vscode/
+.vscode
+
+docs/startup.md/
+/docs/startup.md

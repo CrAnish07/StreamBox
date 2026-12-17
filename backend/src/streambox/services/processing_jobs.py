@@ -3,13 +3,14 @@ import os
 import secrets
 import shutil
 import socket
+import threading
 import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from streambox.core.config import Settings
@@ -129,6 +130,37 @@ def process_claim(claim: JobClaim, settings: Settings, worker_id: str) -> str:
     return failure_code
 
 
+def renew_job_lease(claim: JobClaim, settings: Settings, worker_id: str) -> bool:
+    now = datetime.now(UTC)
+    with SessionLocal() as session, session.begin():
+        result = session.execute(
+            update(ProcessingJob)
+            .where(
+                ProcessingJob.id == claim.job_id,
+                ProcessingJob.status == JobStatus.PROCESSING.value,
+                ProcessingJob.locked_by == worker_id,
+                ProcessingJob.lease_until > now,
+            )
+            .values(
+                lease_until=now + timedelta(seconds=settings.worker_lease_seconds),
+                updated_at=now,
+            )
+        )
+        return result.rowcount == 1
+
+
+def _heartbeat_claim(
+    claim: JobClaim, settings: Settings, worker_id: str, stop: threading.Event
+) -> None:
+    while not stop.wait(settings.worker_heartbeat_seconds):
+        try:
+            if not renew_job_lease(claim, settings, worker_id):
+                logger.warning("job_lease_lost job_id=%s", claim.job_id)
+                return
+        except Exception:
+            logger.exception("job_lease_renewal_failed job_id=%s", claim.job_id)
+
+
 def _publish_output(
     claim: JobClaim, worker_id: str, stage_dir: Path, storage_root: Path
 ) -> bool:
@@ -201,12 +233,17 @@ def run_worker() -> None:
     from streambox.core.config import get_settings
 
     settings = get_settings()
-    if settings.worker_lease_seconds <= settings.transcode_timeout_seconds:
-        raise ValueError("WORKER_LEASE_SECONDS must exceed TRANSCODE_TIMEOUT_SECONDS")
+    if settings.worker_heartbeat_seconds <= 0 or settings.worker_lease_seconds < (
+        settings.worker_heartbeat_seconds * 3
+    ):
+        raise ValueError("WORKER_LEASE_SECONDS must be at least three heartbeat intervals")
     if settings.worker_max_attempts < 1 or settings.worker_poll_seconds <= 0:
         raise ValueError("Worker attempts and poll interval must be positive")
     worker_id = make_worker_id()
-    cleanup_stale_staging(settings.storage_root, settings.worker_lease_seconds)
+    cleanup_stale_staging(
+        settings.storage_root,
+        settings.worker_lease_seconds + settings.transcode_timeout_seconds,
+    )
     logger.info("worker_started")
     while True:
         session = SessionLocal()
@@ -217,5 +254,16 @@ def run_worker() -> None:
         if claim is None:
             time.sleep(settings.worker_poll_seconds)
             continue
-        outcome = process_claim(claim, settings, worker_id)
+        stop_heartbeat = threading.Event()
+        heartbeat = threading.Thread(
+            target=_heartbeat_claim,
+            args=(claim, settings, worker_id, stop_heartbeat),
+            daemon=True,
+        )
+        heartbeat.start()
+        try:
+            outcome = process_claim(claim, settings, worker_id)
+        finally:
+            stop_heartbeat.set()
+            heartbeat.join()
         logger.info("job_finished outcome=%s", outcome)
