@@ -1,12 +1,26 @@
 import uuid
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from streambox.domain.models import Video, VideoStatus
 
 
-def get_video_status(session: Session, video_id: uuid.UUID) -> Video | None:
-    return session.get(Video, video_id)
+def get_video_status(
+    session: Session, video_id: uuid.UUID, owner_id: uuid.UUID
+) -> Video | None:
+    return session.scalar(
+        select(Video).where(Video.id == video_id, Video.owner_id == owner_id)
+    )
+
+
+def list_user_videos(session: Session, owner_id: uuid.UUID) -> list[Video]:
+    statement = (
+        select(Video)
+        .where(Video.owner_id == owner_id)
+        .order_by(Video.created_at.desc())
+    )
+    return list(session.scalars(statement))
 
 
 def safe_failure_message(video: Video) -> str | None:

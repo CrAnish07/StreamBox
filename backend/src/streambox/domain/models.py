@@ -23,6 +23,16 @@ class JobStatus(enum.StrEnum):
     FAILED = "failed"
 
 
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(256))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    videos: Mapped[list["Video"]] = relationship(back_populates="owner")
+
+
 class Video(Base):
     __tablename__ = "videos"
     __table_args__ = (
@@ -30,6 +40,9 @@ class Video(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id"), index=True
+    )
     public_id: Mapped[str] = mapped_column(String(32), unique=True, index=True)
     title: Mapped[str] = mapped_column(String(255))
     status: Mapped[str] = mapped_column(String(16), default=VideoStatus.UPLOADING.value)
@@ -42,6 +55,7 @@ class Video(Base):
     )
 
     job: Mapped["ProcessingJob | None"] = relationship(back_populates="video", uselist=False)
+    owner: Mapped[User | None] = relationship(back_populates="videos")
 
 
 class ProcessingJob(Base):

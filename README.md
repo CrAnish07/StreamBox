@@ -48,6 +48,12 @@ Prerequisites: Python 3.12+, Node.js 20+, Docker Compose, and FFmpeg. From the r
 
 The API and worker are intentionally separate processes. They share configuration, domain models, and storage adapters from the same Python package. Relative storage paths and `.env` are resolved from the repository root, regardless of the process working directory.
 
+### Accounts and access
+
+The API uses invite-only email/password accounts. Set `AUTH_INVITE_CODE` to a high-entropy invite shared with the people allowed to register, and `SESSION_SECRET_KEY` to a separate random value of at least 32 characters before starting the API. For example, generate each value with `openssl rand -hex 32`. Apply the latest Alembic migration before starting. Sessions use an HttpOnly, SameSite=Lax cookie; production cookies require HTTPS because they are marked Secure outside `APP_ENV=development`.
+
+Uploads and status/list endpoints require a signed-in account and return only that account's videos. Public watch links remain bearer links: anyone who has a ready video's link can watch it. The invite code is shared and does not expire, account recovery and email verification are not implemented, and a reverse proxy should add rate limits before public deployment. Existing videos from before the ownership migration have no owner and are therefore hidden from account libraries; assign them explicitly before using those records as an account.
+
 ### Test from another device on your LAN
 
 The default URLs use `localhost`, which works only on the computer running StreamBox. To test from another device on the same trusted network:
@@ -65,8 +71,8 @@ The default URLs use `localhost`, which works only on the computer running Strea
 3. Restart the API and media server so they reload `.env`. Start Vite with `cd apps/web && npm run dev -- --host 0.0.0.0`.
 4. Allow inbound connections to ports `5173` and `8001` in the host firewall, then open `http://192.168.1.23:5173` on the other device.
 
-The watch link uses `PUBLIC_WEB_BASE_URL`, and the HLS playlist URL uses `MEDIA_BASE_URL`. Keep this setup on a trusted LAN: uploads and status endpoints do not require authentication. For access over the public internet, deploy behind a domain with HTTPS and add authentication before exposing upload or management endpoints. Do not port-forward the development servers directly to the internet.
+The watch link uses `PUBLIC_WEB_BASE_URL`, and the HLS playlist URL uses `MEDIA_BASE_URL`. Keep LAN testing on a trusted network and use HTTPS for any public deployment. Do not port-forward the development servers directly to the internet.
 
 ## Current scaffold status
 
-Video and processing-job persistence, multipart upload intake, a separate polling worker, local HLS delivery, and the web upload/status/watch flow are implemented. The worker claims jobs from PostgreSQL, retries failures, and writes HLS output to local storage. Authentication and owner listing are not wired up yet.
+Video and processing-job persistence, multipart upload intake, a separate polling worker, local HLS delivery, and the web upload/status/watch flow are implemented. Invite-only account registration, cookie sessions, owner-scoped upload/status/listing, and the account library are also implemented. Password recovery, email verification, deletion, and private playback are not implemented.

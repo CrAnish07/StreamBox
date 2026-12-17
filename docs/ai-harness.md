@@ -32,4 +32,4 @@ Acceptance criteria:
 
 ## Current scaffold limits
 
-The app currently has a health endpoint, a placeholder frontend, shared backend settings, and a worker stub. There are no implemented upload, database, authentication, processing, or playback flows. The architecture document is a proposal and should be updated as decisions are finalized.
+The app currently implements uploads, PostgreSQL video/job records, a separate processing worker, local HLS delivery, public bearer playback links, and invite-only accounts with owner-scoped video management. Keep this guide aligned with the implemented state and architecture document.

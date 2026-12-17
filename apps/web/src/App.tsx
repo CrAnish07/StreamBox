@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import VideoPlayer from "./VideoPlayer";
 
 type VideoStatus = "uploading" | "queued" | "processing" | "ready" | "failed";
@@ -11,8 +11,6 @@ type VideoInfo = {
   watch_url: string | null;
   error_message: string | null;
 };
-
-const activeVideoKey = "streambox.activeVideoId";
 
 function WatchPage({ publicId }: { publicId: string }) {
   return (
@@ -44,25 +42,151 @@ function errorFromResponse(responseText: string): string {
 
 export default function App() {
   const watchMatch = window.location.pathname.match(/^\/watch\/([^/]+)\/?$/);
-  return watchMatch ? <WatchPage publicId={decodeURIComponent(watchMatch[1])} /> : <UploadPage />;
+  return watchMatch ? <WatchPage publicId={decodeURIComponent(watchMatch[1])} /> : <AccountGate />;
 }
 
-function UploadPage() {
+type UserInfo = { id: string; email: string };
+
+function AccountGate() {
+  const [user, setUser] = useState<UserInfo | null>(null);
+  const [checking, setChecking] = useState(true);
+  useEffect(() => {
+    fetch("/api/auth/me")
+      .then(async (response) => {
+        if (response.ok) setUser((await response.json()) as UserInfo);
+        setChecking(false);
+      })
+      .catch(() => setChecking(false));
+  }, []);
+  if (checking) {
+    return <main className="shell"><p className="muted-message">Checking your session…</p></main>;
+  }
+  return user ? (
+    <UploadPage user={user} onLogout={() => setUser(null)} />
+  ) : (
+    <AuthPage onAuthenticated={setUser} />
+  );
+}
+
+function AuthPage({ onAuthenticated }: { onAuthenticated: (user: UserInfo) => void }) {
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [invite, setInvite] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/auth/${mode}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password, ...(mode === "register" ? { invite_code: invite } : {}) }),
+      });
+      if (!response.ok) throw new Error(errorFromResponse(await response.text()));
+      onAuthenticated((await response.json()) as UserInfo);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Couldn't sign in.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main className="shell auth-shell">
+      <header className="topbar">
+        <a className="brand" href="/">
+          <span className="brand-mark">S</span>
+          <span>StreamBox</span>
+        </a>
+        <span className="status">Private library</span>
+      </header>
+      <div className="auth-content">
+        <section className="intro">
+          <p className="eyebrow">STREAMBOX ACCOUNT</p>
+          <h1>{mode === "login" ? "Sign in to your library." : "Create your account."}</h1>
+          <p className="lede">
+            Your uploads and processing status are visible only to your account. Watch links remain shareable.
+          </p>
+        </section>
+        <form className="upload-card auth-card" onSubmit={(event) => void submit(event)}>
+          <label className="field-label" htmlFor="account-email">Email</label>
+          <input
+            id="account-email"
+            className="title-input"
+            type="email"
+            autoComplete="email"
+            required
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+          <label className="field-label" htmlFor="account-password">Password</label>
+          <input
+            id="account-password"
+            className="title-input"
+            type="password"
+            autoComplete={mode === "login" ? "current-password" : "new-password"}
+            minLength={12}
+            required
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+          {mode === "register" && (
+            <>
+              <label className="field-label" htmlFor="account-invite">Invite code</label>
+              <input
+                id="account-invite"
+                className="title-input"
+                required
+                value={invite}
+                onChange={(event) => setInvite(event.target.value)}
+              />
+            </>
+          )}
+          {error && <p className="error-message" role="alert">{error}</p>}
+          <button type="submit" disabled={busy}>
+            {busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => {
+              setError(null);
+              setMode(mode === "login" ? "register" : "login");
+            }}
+          >
+            {mode === "login" ? "Have an invite? Create an account" : "Back to sign in"}
+          </button>
+        </form>
+      </div>
+    </main>
+  );
+}
+
+function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [video, setVideo] = useState<VideoInfo | null>(null);
-  const [videoId, setVideoId] = useState(() => window.localStorage.getItem(activeVideoKey));
+  const [videoId, setVideoId] = useState<string | null>(null);
+  const [library, setLibrary] = useState<VideoInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const requestRef = useRef<XMLHttpRequest | null>(null);
 
   useEffect(() => {
-    if (videoId) window.localStorage.setItem(activeVideoKey, videoId);
-    else window.localStorage.removeItem(activeVideoKey);
-  }, [videoId]);
+    let stopped = false;
+    const refreshLibrary = async () => {
+      const response = await fetch("/api/videos");
+      if (response.ok && !stopped) setLibrary((await response.json()) as VideoInfo[]);
+    };
+    void refreshLibrary();
+    const timer = window.setInterval(() => void refreshLibrary(), 5000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, []);
 
   useEffect(() => {
     if (!videoId || video?.status === "ready" || video?.status === "failed") return;
@@ -75,6 +199,7 @@ function UploadPage() {
         const latest = (await response.json()) as VideoInfo;
         if (!stopped) {
           setVideo(latest);
+          setLibrary((items) => [latest, ...items.filter((item) => item.id !== latest.id)]);
           setPollError(null);
         }
       } catch {
@@ -201,7 +326,18 @@ function UploadPage() {
           <span className="brand-mark" aria-hidden="true">S</span>
           <span>StreamBox</span>
         </a>
-        <span className="status">Local MVP</span>
+        <span className="status">
+          {user.email}
+          <button
+            className="text-button"
+            type="button"
+            onClick={() => {
+              void fetch("/api/auth/logout", { method: "POST" }).finally(onLogout);
+            }}
+          >
+            Sign out
+          </button>
+        </span>
       </header>
 
       <section className="intro">
@@ -279,6 +415,34 @@ function UploadPage() {
           </div>
         )}
         {error && <p className="error-message" role="alert">{error}</p>}
+      </section>
+      <section className="library" aria-labelledby="library-heading">
+        <h2 id="library-heading">Your videos</h2>
+        {library.length === 0 ? (
+          <p className="muted-message">Your library is empty.</p>
+        ) : (
+          library.map((item) => (
+            <div className="library-row" key={item.id}>
+              <button
+                className="library-title"
+                type="button"
+                onClick={() => {
+                  setVideoId(item.id);
+                  setVideo(item);
+                }}
+              >
+                {item.title}
+              </button>
+              <span className="library-status">
+                {item.status === "ready" && item.watch_url ? (
+                  <a href={item.watch_url}>Watch</a>
+                ) : (
+                  item.status
+                )}
+              </span>
+            </div>
+          ))
+        )}
       </section>
     </main>
   );

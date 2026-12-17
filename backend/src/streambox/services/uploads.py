@@ -10,7 +10,13 @@ from streambox.transcoding.probe import validate_video
 
 
 async def create_video_upload(
-    *, session: Session, upload, title: str | None, storage_root: Path, max_upload_bytes: int
+    *,
+    session: Session,
+    upload,
+    title: str | None,
+    storage_root: Path,
+    max_upload_bytes: int,
+    owner_id: uuid.UUID,
 ) -> Video:
     storage_key, stored_path, _size = await store_upload(upload, storage_root, max_upload_bytes)
     try:
@@ -18,6 +24,7 @@ async def create_video_upload(
         clean_title = (title or Path(upload.filename or "video").stem).strip()[:255] or "Untitled video"
         video = Video(
             id=uuid.uuid4(),
+            owner_id=owner_id,
             public_id=secrets.token_urlsafe(16),
             title=clean_title,
             status=VideoStatus.QUEUED.value,

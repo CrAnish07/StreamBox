@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     media_base_url: str = "http://localhost:8001"
     public_web_base_url: str = "http://localhost:5173"
     web_origin: str = "http://localhost:5173"
+    auth_invite_code: str = ""
+    session_secret_key: str = ""
+    session_max_age_seconds: int = 604_800
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env", env_file_encoding="utf-8", extra="ignore"
