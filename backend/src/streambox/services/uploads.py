@@ -16,11 +16,12 @@ async def create_video_upload(
     title: str | None,
     storage_root: Path,
     max_upload_bytes: int,
+    probe_timeout_seconds: int,
     owner_id: uuid.UUID,
 ) -> Video:
     storage_key, stored_path, _size = await store_upload(upload, storage_root, max_upload_bytes)
     try:
-        validate_video(stored_path)
+        validate_video(stored_path, probe_timeout_seconds)
         clean_title = (title or Path(upload.filename or "video").stem).strip()[:255] or "Untitled video"
         video = Video(
             id=uuid.uuid4(),

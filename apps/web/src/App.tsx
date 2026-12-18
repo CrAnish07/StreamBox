@@ -172,16 +172,33 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
   const [video, setVideo] = useState<VideoInfo | null>(null);
   const [videoId, setVideoId] = useState<string | null>(null);
   const [library, setLibrary] = useState<VideoInfo[]>([]);
+  const [libraryLoading, setLibraryLoading] = useState(true);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedVideoId, setCopiedVideoId] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const [copyErrorVideoId, setCopyErrorVideoId] = useState<string | null>(null);
   const requestRef = useRef<XMLHttpRequest | null>(null);
 
   useEffect(() => {
     let stopped = false;
     const refreshLibrary = async () => {
-      const response = await fetch("/api/videos");
-      if (response.ok && !stopped) setLibrary((await response.json()) as VideoInfo[]);
+      try {
+        const response = await fetch("/api/videos");
+        if (!response.ok) throw new Error("Couldn't load your videos.");
+        if (!stopped) {
+          setLibrary((await response.json()) as VideoInfo[]);
+          setLibraryError(null);
+          setLibraryLoading(false);
+        }
+      } catch {
+        if (!stopped) {
+          setLibraryError("Couldn't load your videos. Check your connection and try again.");
+          setLibraryLoading(false);
+        }
+      }
     };
     void refreshLibrary();
     const timer = window.setInterval(() => void refreshLibrary(), 5000);
@@ -274,21 +291,30 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
     setUploading(false);
   }
 
-  async function copyShareLink(watchUrl: string) {
+  async function copyShareLink(watchUrl: string, videoKey?: string) {
     setError(null);
+    setCopyError(null);
+    setCopyErrorVideoId(null);
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(watchUrl);
       } else if (!copyWithLegacyClipboard(watchUrl)) {
         throw new Error("Clipboard access is unavailable");
       }
-      setCopied(true);
+      if (videoKey) setCopiedVideoId(videoKey);
+      else setCopied(true);
     } catch {
       if (copyWithLegacyClipboard(watchUrl)) {
-        setCopied(true);
+        if (videoKey) setCopiedVideoId(videoKey);
+        else setCopied(true);
         return;
       }
-      setError("Couldn't copy the link. Open the watch page and copy its address, or use HTTPS for clipboard access.");
+      const message = "Couldn't copy the link. Open the watch page and copy its address, or use HTTPS for clipboard access.";
+      if (videoKey) {
+        setCopyError(message);
+        setCopyErrorVideoId(videoKey);
+      }
+      else setError(message);
     }
   }
 
@@ -344,7 +370,7 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
         <p className="eyebrow">UPLOAD · PROCESS · SHARE</p>
         <h1>Your videos, ready to stream.</h1>
         <p className="lede">
-          Upload an MP4 or MOV video and StreamBox will prepare it for adaptive streaming.
+          Upload an MP4, MOV, or MKV video and StreamBox will prepare it for adaptive streaming.
         </p>
       </section>
 
@@ -353,7 +379,7 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
           <>
             <div className="upload-icon" aria-hidden="true">↑</div>
             <h2 id="upload-heading">Upload a video</h2>
-            <p>MP4 or MOV, up to 2 GiB. Videos are processed locally by this MVP.</p>
+            <p>MP4, MOV, or MKV, up to 2 GiB. Videos are processed locally by this MVP.</p>
             <label className="field-label" htmlFor="video-title">Title <span>(optional)</span></label>
             <input
               id="video-title"
@@ -367,7 +393,7 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
               <span>{file ? file.name : "Choose a video"}</span>
               <input
                 type="file"
-                accept=".mp4,.mov,video/mp4,video/quicktime"
+                accept=".mp4,.mov,.mkv,video/mp4,video/quicktime,video/x-matroska"
                 onChange={(event) => setFile(event.target.files?.[0] ?? null)}
               />
             </label>
@@ -417,31 +443,53 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
         {error && <p className="error-message" role="alert">{error}</p>}
       </section>
       <section className="library" aria-labelledby="library-heading">
-        <h2 id="library-heading">Your videos</h2>
-        {library.length === 0 ? (
-          <p className="muted-message">Your library is empty.</p>
+        <div className="library-heading">
+          <div>
+            <p className="eyebrow">YOUR ACCOUNT</p>
+            <h2 id="library-heading">Video library</h2>
+          </div>
+          <span className="library-count">{library.length} {library.length === 1 ? "video" : "videos"}</span>
+        </div>
+        {libraryLoading ? (
+          <p className="muted-message">Loading your videos…</p>
+        ) : libraryError && library.length === 0 ? (
+          <div className="library-empty"><p className="error-message" role="alert">{libraryError}</p></div>
+        ) : library.length === 0 ? (
+          <div className="library-empty">
+            <p>Your library is empty.</p>
+            <span>Videos you upload will appear here with their processing status and share links.</span>
+          </div>
         ) : (
-          library.map((item) => (
-            <div className="library-row" key={item.id}>
-              <button
-                className="library-title"
-                type="button"
-                onClick={() => {
-                  setVideoId(item.id);
-                  setVideo(item);
-                }}
-              >
-                {item.title}
-              </button>
-              <span className="library-status">
-                {item.status === "ready" && item.watch_url ? (
-                  <a href={item.watch_url}>Watch</a>
-                ) : (
-                  item.status
-                )}
-              </span>
+          <>
+            {libraryError && <p className="muted-message" role="status">{libraryError} Showing the last loaded list.</p>}
+            <div className="library-list">
+              {library.map((item) => (
+                <article className="library-row" key={item.id}>
+                  <div className="library-video-info">
+                    <h3 className="library-title">{item.title}</h3>
+                    <span className={`status-pill ${item.status}`}>
+                      <span className="status-dot" aria-hidden="true" />
+                      {item.status === "queued" ? "Queued" : item.status === "processing" ? "Processing" : item.status === "ready" ? "Ready" : "Failed"}
+                    </span>
+                    {item.status === "failed" && item.error_message && <p className="library-error">{item.error_message}</p>}
+                  </div>
+                  {item.status === "ready" && item.watch_url && (
+                    <div className="library-actions">
+                      <a className="library-watch" href={item.watch_url}>Open video</a>
+                      <button
+                        className="library-copy"
+                        type="button"
+                        onClick={() => void copyShareLink(item.watch_url!, item.id)}
+                      >
+                        {copiedVideoId === item.id ? "Copied" : "Copy link"}
+                      </button>
+                    </div>
+                  )}
+                  {copyError && copyErrorVideoId === item.id && <p className="library-error" role="alert">{copyError}</p>}
+                </article>
+              ))}
             </div>
-          ))
+          </>
         )}
       </section>
     </main>

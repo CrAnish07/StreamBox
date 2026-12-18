@@ -23,7 +23,7 @@ from streambox.storage.local import (
     resolve_storage_key,
 )
 from streambox.transcoding.hls import TranscodingError, create_hls
-from streambox.transcoding.probe import InvalidMediaError, probe_video
+from streambox.transcoding.probe import InvalidMediaError, ProbeTimeoutError, probe_video
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +101,7 @@ def process_claim(claim: JobClaim, settings: Settings, worker_id: str) -> str:
     failure_code = "worker_error"
     try:
         source = resolve_storage_key(storage_root, claim.original_key)
-        info = probe_video(source)
+        info = probe_video(source, settings.probe_timeout_seconds)
         if info.duration_seconds > settings.max_input_duration_seconds:
             raise TranscodingError("input_limits_exceeded")
         if info.width > settings.max_input_width or info.height > settings.max_input_height:
@@ -117,8 +117,11 @@ def process_claim(claim: JobClaim, settings: Settings, worker_id: str) -> str:
         if _publish_output(claim, worker_id, stage_dir, storage_root):
             return "ready"
         return "stale"
-    except InvalidMediaError:
+    except InvalidMediaError as exc:
         failure_code = "source_invalid"
+        logger.info("job_probe_failed reason=%s", exc.reason)
+    except ProbeTimeoutError:
+        failure_code = "probe_timeout"
     except TranscodingError as exc:
         failure_code = str(exc)
     except Exception:

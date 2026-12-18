@@ -29,7 +29,9 @@ def safe_failure_message(video: Video) -> str | None:
     if video.failure_code == "input_limits_exceeded":
         return "This video exceeds the processing limits."
     if video.failure_code == "source_invalid":
-        return "We couldn't read this video. Try a different MP4 or MOV file."
+        return "We couldn't read this video. Try a different MP4, MOV, or MKV file."
+    if video.failure_code == "probe_timeout":
+        return "This video took too long to inspect. Try uploading it again."
     if video.failure_code == "transcode_timeout":
         return "Processing took too long for this video."
     return "Processing failed. Try uploading the video again."

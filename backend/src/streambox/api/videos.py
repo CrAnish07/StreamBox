@@ -10,7 +10,7 @@ from streambox.domain.models import User, Video
 from streambox.services.uploads import create_video_upload
 from streambox.services.videos import get_video_status, list_user_videos, safe_failure_message
 from streambox.storage.local import UploadTooLargeError
-from streambox.transcoding.probe import InvalidMediaError
+from streambox.transcoding.probe import InvalidMediaError, ProbeTimeoutError
 
 router = APIRouter(prefix="/api/videos", tags=["videos"])
 
@@ -87,12 +87,15 @@ async def upload_video(
             title=title,
             storage_root=settings.storage_root,
             max_upload_bytes=settings.max_upload_bytes,
+            probe_timeout_seconds=settings.probe_timeout_seconds,
             owner_id=user.id,
         )
     except UploadTooLargeError as exc:
         raise HTTPException(status_code=413, detail="The upload exceeds the configured size limit.") from exc
     except InvalidMediaError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ProbeTimeoutError as exc:
+        raise HTTPException(status_code=422, detail="The video took too long to inspect.") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
