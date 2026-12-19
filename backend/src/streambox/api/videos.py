@@ -41,7 +41,7 @@ def read_video_status(
     video = get_video_status(session, video_id, user.id)
     if video is None:
         raise HTTPException(status_code=404, detail="Video not found.")
-    public_id = video.public_id if video.status == "ready" else None
+    public_id = video.public_id if video.status in {"streaming", "ready"} else None
     watch_url = None
     if public_id is not None:
         base_url = get_settings().public_web_base_url.rstrip("/")
@@ -63,7 +63,9 @@ def cancel_video_processing(
     user: User = Depends(current_user),
 ) -> VideoStatusResponse:
     try:
-        video = stop_abandoned_video(session, video_id, user.id)
+        video = stop_abandoned_video(
+            session, video_id, user.id, get_settings().storage_root
+        )
     except ActiveProcessingError as exc:
         raise HTTPException(
             status_code=409,
@@ -109,7 +111,7 @@ def list_videos(
 ) -> list[VideoStatusResponse]:
     results = []
     for video in list_user_videos(session, user.id):
-        public_id = video.public_id if video.status == "ready" else None
+        public_id = video.public_id if video.status in {"streaming", "ready"} else None
         watch_url = None
         if public_id is not None:
             base_url = get_settings().public_web_base_url.rstrip("/")

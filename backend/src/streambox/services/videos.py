@@ -5,8 +5,9 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from streambox.domain.models import JobStatus, ProcessingJob, Video, VideoStatus
+from streambox.domain.models import JobStatus, ProcessingJob, UploadSession, Video, VideoStatus
 from streambox.storage.local import delete_job_staging, delete_storage_key
+from streambox.storage.resumable import remove_upload_chunks
 
 
 class ActiveProcessingError(ValueError):
@@ -35,7 +36,7 @@ def list_user_videos(session: Session, owner_id: uuid.UUID) -> list[Video]:
 
 
 def stop_abandoned_video(
-    session: Session, video_id: uuid.UUID, owner_id: uuid.UUID
+    session: Session, video_id: uuid.UUID, owner_id: uuid.UUID, storage_root: Path
 ) -> Video | None:
     row = session.execute(
         select(Video, ProcessingJob)
@@ -48,7 +49,11 @@ def stop_abandoned_video(
 
     video, job = row
     now = datetime.now(UTC)
-    if job.status == JobStatus.PROCESSING.value and job.lease_until is not None and job.lease_until > now:
+    if (
+        job.status == JobStatus.PROCESSING.value
+        and job.lease_until is not None
+        and job.lease_until > now
+    ):
         raise ActiveProcessingError
     if job.status not in {JobStatus.PENDING.value, JobStatus.PROCESSING.value}:
         raise NotCancellableError
@@ -60,7 +65,14 @@ def stop_abandoned_video(
     video.status = VideoStatus.FAILED.value
     video.failure_code = "processing_cancelled"
     video.updated_at = now
+    upload = session.scalar(select(UploadSession).where(UploadSession.video_id == video.id))
+    upload_id = None
+    if upload is not None and upload.state == "open":
+        upload.state = "failed"
+        upload_id = upload.id
     session.commit()
+    if upload_id is not None:
+        remove_upload_chunks(storage_root, upload_id)
     session.refresh(video)
     return video
 
@@ -89,6 +101,9 @@ def delete_user_video(
 
     delete_storage_key(storage_root, video.original_key)
     delete_storage_key(storage_root, video.hls_prefix)
+    upload = session.scalar(select(UploadSession).where(UploadSession.video_id == video.id))
+    if upload is not None:
+        remove_upload_chunks(storage_root, upload.id)
     if job is not None:
         delete_job_staging(storage_root, job.id)
         session.delete(job)
@@ -108,6 +123,8 @@ def safe_failure_message(video: Video) -> str | None:
         return "This video's resolution exceeds the configured limit."
     if video.failure_code == "processing_cancelled":
         return "Processing was stopped. Upload the video again when you're ready."
+    if video.failure_code == "upload_expired":
+        return "This upload session expired. Start the upload again."
     if video.failure_code == "source_invalid":
         return "We couldn't read this video. Try a different MP4, MOV, or MKV file."
     if video.failure_code == "probe_timeout":

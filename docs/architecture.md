@@ -4,6 +4,8 @@
 
 A user uploads a video file and receives a unique browser page that plays an adaptive-bitrate HLS stream. The original upload is private to the service; playback assets are served through a stable URL. Authentication, public discovery, live broadcasting, and advanced editing are outside the first MVP.
 
+The progressive upload extension and its current implementation boundary are documented in [progressive-streaming.md](progressive-streaming.md).
+
 ## Protocol decisions
 
 - **HLS is the playback format.** The worker creates a master playlist, variant playlists, and media segments. Browsers use native HLS where available; hls.js supplies playback on browsers that need Media Source Extensions.
@@ -62,7 +64,7 @@ For a small MVP, the worker can poll and claim rows in the database; this avoids
 - `POST /api/auth/register` creates an account when the configured invite code is valid; passwords must be at least 12 characters. `POST /api/auth/login` creates a signed, expiring HttpOnly session cookie, `GET /api/auth/me` returns the signed-in account, and `POST /api/auth/logout` clears the cookie. Configure `AUTH_INVITE_CODE` and a random `SESSION_SECRET_KEY` of at least 32 characters. Password hashes use Python's scrypt implementation. Sessions are signed, expire after the configured `SESSION_MAX_AGE_SECONDS`, and are not stored server-side.
 - `POST /api/videos`, `GET /api/videos`, and `GET /api/videos/{id}` require a signed-in account. New uploads store the account's `owner_id`, and list/status queries filter by that ID. A video belonging to another account returns the same 404 as an unknown video. The migration leaves preexisting rows unowned; they are not visible in any account library until explicitly assigned.
 - `GET /api/playback/{public_id}` remains public. A ready video's random public ID is a bearer link, so anyone holding the link can view it; authentication does not make playback private.
-- `POST /api/videos` accepts multipart fields `file` (required) and `title` (optional). It stores an upload under a generated local key, checks that `ffprobe` can read an MP4/MOV-family or Matroska (MKV) container with a video stream, creates a queued video and pending processing job, and returns HTTP 202 with `{id, status}`. The configured `MAX_UPLOAD_BYTES` limit applies; `PROBE_TIMEOUT_SECONDS` bounds upload and worker media inspection (default 120 seconds), with probe timeouts tracked separately from unreadable sources. A signed-in account is required and recorded as the video owner.
+- The legacy `POST /api/videos` multipart endpoint remains available. The web app uses `POST /api/uploads`, sequential `PATCH /api/uploads/{upload_id}` chunks with `Upload-Offset`, `HEAD /api/uploads/{upload_id}` to recover the committed byte offset, and `POST /api/uploads/{upload_id}/complete`. Chunks are stored privately under generated keys and checked for contiguous offsets and exact duplicate retries. Recognized fragmented MP4 and MPEG-TS uploads can be claimed by the worker before completion; the worker streams chunks to FFmpeg and exposes playback in the `streaming` state after complete segments are available. Other valid MP4, MOV, and MKV files remain upload-first. Finalization assembles and validates the complete source. Configure `UPLOAD_CHUNK_BYTES` (default 8 MiB), `PROGRESSIVE_PROBE_BYTES` (default 16 MiB), and `UPLOAD_SESSION_TTL_SECONDS` (default 24 hours); `MAX_UPLOAD_BYTES` remains the total size limit. See [progressive upload and playback](progressive-streaming.md) for the format boundary and lifecycle.
 - `GET /api/videos/{id}` returns the signed-in owner's video title and status. It exposes the opaque `public_id` and configured `watch_url` only when processing succeeds, and maps final failures to a safe user message. `GET /api/videos` lists only that account's videos.
 - `POST /api/videos/{id}/cancel` marks a queued job or an expired processing lease as failed with a safe stopped message. It refuses cancellation while a worker still holds a live lease; stop that worker and wait for lease expiry first. This prevents an abandoned local job from being reclaimed and restarted.
 - `DELETE /api/videos/{id}` deletes only the signed-in owner's video. It removes the stored original, published HLS output, and job staging files, and refuses while a worker holds a live lease.
@@ -114,7 +116,7 @@ Recommendation: start with FastAPI and a separate Python worker unless Go is alr
 2. **Local vertical slice:** upload one file, persist metadata, process with FFmpeg, play HLS from a watch page.
 3. **MVP hardening:** authentication, ownership, worker recovery/retries, input/resource limits, deletion, and useful errors.
 4. **Deployment:** object storage, CDN/static delivery, HTTPS, monitoring, backups, and operational limits.
-5. **Scale only from evidence:** add a broker, multiple workers, resumable/direct-to-object-storage uploads, or live RTSP ingest when usage requires them.
+5. **Scale only from evidence:** add a broker, multiple workers, direct-to-object-storage uploads, or live RTSP ingest when usage requires them.
 
 ## Decisions to confirm before implementation
 

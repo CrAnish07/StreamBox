@@ -18,7 +18,7 @@ class MediaHandler(SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
         self.send_header("Access-Control-Expose-Headers", "Content-Length")
         if self.path.lower().split("?", maxsplit=1)[0].endswith(".m3u8"):
-            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
         elif self.path.lower().split("?", maxsplit=1)[0].endswith(".ts"):
             self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         super().end_headers()

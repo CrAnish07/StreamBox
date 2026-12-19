@@ -57,10 +57,10 @@ def probe_video(path: Path, timeout_seconds: int = 30) -> MediaInfo:
     format_names = set(metadata.get("format", {}).get("format_name", "").split(","))
     streams = metadata.get("streams", [])
     video_stream = next((stream for stream in streams if stream.get("codec_type") == "video"), None)
-    if not format_names.intersection({"mov", "mp4", "m4a", "3gp", "3g2", "mj2", "matroska"}):
-        raise InvalidMediaError("Upload a valid MP4, MOV, or MKV video.", "unsupported_container")
+    if not format_names.intersection({"mov", "mp4", "m4a", "3gp", "3g2", "mj2", "matroska", "mpegts"}):
+        raise InvalidMediaError("Upload a supported MP4, MOV, MKV, or MPEG-TS video.", "unsupported_container")
     if video_stream is None:
-        raise InvalidMediaError("Upload a valid MP4, MOV, or MKV video.", "video_stream_missing")
+        raise InvalidMediaError("Upload a supported video file with a video stream.", "video_stream_missing")
 
     try:
         width = int(video_stream["width"])

@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://streambox:streambox@localhost:5432/streambox"
     storage_root: Path = PROJECT_ROOT / "var" / "media"
     max_upload_bytes: int = 2_147_483_648
+    upload_chunk_bytes: int = 8_388_608
+    progressive_probe_bytes: int = 16_777_216
+    upload_session_ttl_seconds: int = 86_400
     probe_timeout_seconds: int = 120
     max_input_duration_seconds: int = 7_200
     max_input_width: int = 3_840
@@ -23,6 +26,7 @@ class Settings(BaseSettings):
     worker_lease_seconds: int = 120
     worker_heartbeat_seconds: int = 30
     transcode_timeout_seconds: int = 3_600
+    progressive_timeout_seconds: int = 86_400
     media_host: str = "127.0.0.1"
     media_port: int = 8_001
     media_base_url: str = "http://localhost:8001"

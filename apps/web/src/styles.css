@@ -124,6 +124,8 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 
 .status-pill.processing .status-dot { background: #e9c46a; }
 
+.status-pill.streaming .status-dot { background: #64d8e8; }
+
 .status-pill.ready .status-dot { background: #a6f57a; }
 
 .status-pill.failed .status-dot { background: #f08888; }

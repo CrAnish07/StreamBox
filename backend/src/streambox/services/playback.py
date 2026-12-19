@@ -8,7 +8,7 @@ def get_ready_playback(session: Session, public_id: str) -> tuple[str, str] | No
     video = session.scalar(
         select(Video).where(
             Video.public_id == public_id,
-            Video.status == VideoStatus.READY.value,
+            Video.status.in_([VideoStatus.STREAMING.value, VideoStatus.READY.value]),
             Video.hls_prefix.is_not(None),
         )
     )
