@@ -132,11 +132,19 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 
 .library-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; }
 
-.library-watch, .library-copy { display: inline-flex; min-height: 36px; align-items: center; justify-content: center; padding: 8px 12px; border-radius: 8px; font-size: 12px; font-weight: 650; text-decoration: none; }
+.library-watch, .library-copy, .library-cancel, .library-delete { display: inline-flex; min-height: 36px; align-items: center; justify-content: center; padding: 8px 12px; border-radius: 8px; font-size: 12px; font-weight: 650; text-decoration: none; }
 
 .library-watch { background: #a6f57a; color: #10170d; }
 
 .library-copy { border: 1px solid #3a4352; background: #151c28; color: #f4f6fb; cursor: pointer; }
+
+.library-cancel { border: 1px solid #754448; background: #24171c; color: #ffb2b2; cursor: pointer; }
+
+.library-cancel:disabled { cursor: wait; opacity: .65; }
+
+.library-delete { border: 1px solid #3a4352; background: transparent; color: #c4cad6; cursor: pointer; }
+
+.library-delete:disabled { cursor: wait; opacity: .65; }
 
 .library-empty { padding: 24px; border: 1px dashed #343d4c; border-radius: 14px; color: #a8b0c1; text-align: center; }
 

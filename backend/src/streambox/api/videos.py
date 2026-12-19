@@ -8,7 +8,15 @@ from streambox.api.auth import current_user, get_db
 from streambox.core.config import get_settings
 from streambox.domain.models import User, Video
 from streambox.services.uploads import create_video_upload
-from streambox.services.videos import get_video_status, list_user_videos, safe_failure_message
+from streambox.services.videos import (
+    ActiveProcessingError,
+    NotCancellableError,
+    get_video_status,
+    list_user_videos,
+    safe_failure_message,
+    delete_user_video,
+    stop_abandoned_video,
+)
 from streambox.storage.local import UploadTooLargeError
 from streambox.transcoding.probe import InvalidMediaError, ProbeTimeoutError
 
@@ -46,6 +54,53 @@ def read_video_status(
         watch_url=watch_url,
         error_message=safe_failure_message(video),
     )
+
+
+@router.post("/{video_id}/cancel", response_model=VideoStatusResponse)
+def cancel_video_processing(
+    video_id: uuid.UUID,
+    session: Session = Depends(get_db),
+    user: User = Depends(current_user),
+) -> VideoStatusResponse:
+    try:
+        video = stop_abandoned_video(session, video_id, user.id)
+    except ActiveProcessingError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="The worker still holds this job. Stop the worker and wait for its lease to expire before stopping the video.",
+        ) from exc
+    except NotCancellableError as exc:
+        raise HTTPException(status_code=409, detail="This video is no longer queued or processing.") from exc
+    if video is None:
+        raise HTTPException(status_code=404, detail="Video not found.")
+    return VideoStatusResponse(
+        id=video.id,
+        title=video.title,
+        status=video.status,
+        error_message=safe_failure_message(video),
+    )
+
+
+@router.delete("/{video_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_video(
+    video_id: uuid.UUID,
+    session: Session = Depends(get_db),
+    user: User = Depends(current_user),
+) -> None:
+    try:
+        deleted = delete_user_video(
+            session,
+            video_id,
+            user.id,
+            get_settings().storage_root,
+        )
+    except ActiveProcessingError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="The worker still holds this job. Stop the worker and wait for its lease to expire before deleting the video.",
+        ) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Video not found.")
 
 
 @router.get("", response_model=list[VideoStatusResponse])

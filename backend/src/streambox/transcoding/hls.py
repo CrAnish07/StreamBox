@@ -41,35 +41,46 @@ def create_hls(
     renditions = _renditions(info)
     deadline = time.monotonic() + timeout_seconds
     try:
-        for name, width, height, bitrate in renditions:
+        for name, _width, _height, _bitrate in renditions:
             variant_dir = output_dir / name
             variant_dir.mkdir()
-            command = [
-                "ffmpeg",
-                "-nostdin",
-                "-hide_banner",
-                "-v",
-                "error",
-                "-y",
-                "-protocol_whitelist",
-                "file,crypto,data",
-                "-threads",
-                "2",
-                "-filter_threads",
-                "2",
-                "-i",
-                str(source),
-                "-map",
-                "0:v:0",
-            ]
+
+        filter_parts = []
+        if len(renditions) > 1:
+            split_outputs = "".join(f"[v{index}]" for index in range(len(renditions)))
+            filter_parts.append(f"[0:v:0]split={len(renditions)}{split_outputs}")
+        for index, (_name, width, height, _bitrate) in enumerate(renditions):
+            input_label = f"[v{index}]" if len(renditions) > 1 else "[0:v:0]"
+            filter_parts.append(
+                f"{input_label}scale={width}:{height}:flags=lanczos[vout{index}]"
+            )
+
+        command = [
+            "ffmpeg",
+            "-nostdin",
+            "-hide_banner",
+            "-v",
+            "error",
+            "-y",
+            "-protocol_whitelist",
+            "file,crypto,data",
+            "-filter_complex_threads",
+            "2",
+            "-threads",
+            "2",
+            "-i",
+            str(source),
+            "-filter_complex",
+            ";".join(filter_parts),
+        ]
+        for index, (name, _width, height, bitrate) in enumerate(renditions):
+            command.extend(["-map", f"[vout{index}]"])
             if info.has_audio:
                 command.extend(["-map", "0:a:0?"])
             command.extend(
                 [
                     "-sn",
                     "-dn",
-                    "-vf",
-                    f"scale={width}:{height}:flags=lanczos",
                     "-c:v",
                     "libx264",
                     "-profile:v",
@@ -105,23 +116,24 @@ def create_hls(
                     "-hls_flags",
                     "independent_segments",
                     "-hls_segment_filename",
-                    "segment_%05d.ts",
+                    f"{name}/segment_%05d.ts",
                     "-f",
                     "hls",
-                    "index.m3u8",
+                    f"{name}/index.m3u8",
                 ]
             )
-            remaining_seconds = deadline - time.monotonic()
-            if remaining_seconds <= 0:
-                raise TranscodingError("transcode_timeout")
-            subprocess.run(
-                command,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=True,
-                timeout=remaining_seconds,
-                cwd=variant_dir,
-            )
+
+        remaining_seconds = deadline - time.monotonic()
+        if remaining_seconds <= 0:
+            raise TranscodingError("transcode_timeout")
+        subprocess.run(
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=remaining_seconds,
+            cwd=output_dir,
+        )
 
         _write_master_playlist(output_dir, renditions, info.has_audio)
         if not _has_complete_hls(output_dir, renditions):

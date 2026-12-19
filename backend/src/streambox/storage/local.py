@@ -32,6 +32,27 @@ def publish_hls_directory(root: Path, staged_dir: Path, video_id: uuid.UUID) -> 
     return final_key
 
 
+def delete_storage_key(root: Path, storage_key: str | None) -> None:
+    if not storage_key:
+        return
+    path = resolve_storage_key(root, storage_key)
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def delete_job_staging(root: Path, job_id: uuid.UUID) -> None:
+    staging_root = resolve_storage_key(root, "staging")
+    if not staging_root.is_dir():
+        return
+    for entry in staging_root.glob(f"{job_id.hex}-*"):
+        if entry.is_symlink():
+            entry.unlink(missing_ok=True)
+        elif entry.is_dir():
+            shutil.rmtree(entry)
+
+
 def hls_root(root: Path) -> Path:
     return resolve_storage_key(root, "hls")
 

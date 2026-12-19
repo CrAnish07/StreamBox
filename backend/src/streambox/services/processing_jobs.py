@@ -26,6 +26,11 @@ from streambox.transcoding.hls import TranscodingError, create_hls
 from streambox.transcoding.probe import InvalidMediaError, ProbeTimeoutError, probe_video
 
 logger = logging.getLogger(__name__)
+NON_RETRYABLE_FAILURES = {
+    "input_duration_exceeded",
+    "input_dimensions_exceeded",
+    "input_limits_exceeded",
+}
 
 
 @dataclass(frozen=True)
@@ -103,9 +108,9 @@ def process_claim(claim: JobClaim, settings: Settings, worker_id: str) -> str:
         source = resolve_storage_key(storage_root, claim.original_key)
         info = probe_video(source, settings.probe_timeout_seconds)
         if info.duration_seconds > settings.max_input_duration_seconds:
-            raise TranscodingError("input_limits_exceeded")
+            raise TranscodingError("input_duration_exceeded")
         if info.width > settings.max_input_width or info.height > settings.max_input_height:
-            raise TranscodingError("input_limits_exceeded")
+            raise TranscodingError("input_dimensions_exceeded")
         create_hls(
             source,
             stage_dir,
@@ -216,7 +221,10 @@ def _record_failure(
             job.lease_until = None
             job.locked_by = None
             job.updated_at = now
-            if claim.attempts < settings.worker_max_attempts:
+            if (
+                claim.attempts < settings.worker_max_attempts
+                and failure_code not in NON_RETRYABLE_FAILURES
+            ):
                 delay = min(30 * (2 ** (claim.attempts - 1)), 300)
                 job.status = JobStatus.PENDING.value
                 job.available_at = now + timedelta(seconds=delay)

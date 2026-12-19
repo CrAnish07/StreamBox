@@ -1,0 +1,2 @@
+# Install the Python backend and dependencies declared in backend/pyproject.toml.
+-e ./backend

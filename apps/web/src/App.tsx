@@ -31,12 +31,12 @@ function WatchPage({ publicId }: { publicId: string }) {
   );
 }
 
-function errorFromResponse(responseText: string): string {
+function errorFromResponse(responseText: string, fallback = "The upload could not be completed."): string {
   try {
     const payload = JSON.parse(responseText) as { detail?: string };
-    return payload.detail ?? "The upload could not be completed.";
+    return payload.detail ?? fallback;
   } catch {
-    return "The upload could not be completed.";
+    return fallback;
   }
 }
 
@@ -180,6 +180,10 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
   const [copiedVideoId, setCopiedVideoId] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const [copyErrorVideoId, setCopyErrorVideoId] = useState<string | null>(null);
+  const [rowActionError, setRowActionError] = useState<string | null>(null);
+  const [rowActionErrorVideoId, setRowActionErrorVideoId] = useState<string | null>(null);
+  const [cancellingVideoId, setCancellingVideoId] = useState<string | null>(null);
+  const [deletingVideoId, setDeletingVideoId] = useState<string | null>(null);
   const requestRef = useRef<XMLHttpRequest | null>(null);
 
   useEffect(() => {
@@ -318,6 +322,51 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
     }
   }
 
+  async function stopProcessingVideo(videoKey: string) {
+    setRowActionError(null);
+    setRowActionErrorVideoId(null);
+    setCancellingVideoId(videoKey);
+    try {
+      const response = await fetch(`/api/videos/${videoKey}/cancel`, { method: "POST" });
+      if (!response.ok) {
+        throw new Error(errorFromResponse(await response.text(), "Couldn't stop this video."));
+      }
+      const stopped = (await response.json()) as VideoInfo;
+      setLibrary((items) => items.map((item) => item.id === stopped.id ? stopped : item));
+      if (videoId === stopped.id) setVideo(stopped);
+    } catch (caught) {
+      setRowActionError(caught instanceof Error ? caught.message : "Couldn't stop this video.");
+      setRowActionErrorVideoId(videoKey);
+    } finally {
+      setCancellingVideoId(null);
+    }
+  }
+
+  async function deleteVideo(videoKey: string, videoTitle: string) {
+    if (!window.confirm(`Delete “${videoTitle}” and its stored video files? This cannot be undone.`)) return;
+    setRowActionError(null);
+    setRowActionErrorVideoId(null);
+    setDeletingVideoId(videoKey);
+    try {
+      const response = await fetch(`/api/videos/${videoKey}`, { method: "DELETE" });
+      if (!response.ok) {
+        throw new Error(errorFromResponse(await response.text(), "Couldn't delete this video."));
+      }
+      setLibrary((items) => items.filter((item) => item.id !== videoKey));
+      if (videoId === videoKey) {
+        setVideoId(null);
+        setVideo(null);
+        setFile(null);
+        setTitle("");
+      }
+    } catch (caught) {
+      setRowActionError(caught instanceof Error ? caught.message : "Couldn't delete this video.");
+      setRowActionErrorVideoId(videoKey);
+    } finally {
+      setDeletingVideoId(null);
+    }
+  }
+
   function copyWithLegacyClipboard(value: string): boolean {
     const input = document.createElement("textarea");
     input.value = value;
@@ -435,6 +484,16 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
                 </button>
               </div>
             )}
+            {(video?.status === "queued" || video?.status === "processing") && (
+              <button
+                className="secondary-button"
+                type="button"
+                disabled={cancellingVideoId === video.id}
+                onClick={() => void stopProcessingVideo(video.id)}
+              >
+                {cancellingVideoId === video.id ? "Stopping…" : "Stop processing"}
+              </button>
+            )}
             <button className="secondary-button" type="button" onClick={resetUpload}>
               Upload another video
             </button>
@@ -473,8 +532,9 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
                     </span>
                     {item.status === "failed" && item.error_message && <p className="library-error">{item.error_message}</p>}
                   </div>
-                  {item.status === "ready" && item.watch_url && (
-                    <div className="library-actions">
+                  <div className="library-actions">
+                    {item.status === "ready" && item.watch_url && (
+                      <>
                       <a className="library-watch" href={item.watch_url}>Open video</a>
                       <button
                         className="library-copy"
@@ -483,7 +543,29 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
                       >
                         {copiedVideoId === item.id ? "Copied" : "Copy link"}
                       </button>
-                    </div>
+                      </>
+                    )}
+                    {(item.status === "queued" || item.status === "processing") && (
+                      <button
+                        className="library-cancel"
+                        type="button"
+                        disabled={cancellingVideoId === item.id}
+                        onClick={() => void stopProcessingVideo(item.id)}
+                      >
+                        {cancellingVideoId === item.id ? "Stopping…" : "Stop processing"}
+                      </button>
+                    )}
+                    <button
+                      className="library-delete"
+                      type="button"
+                      disabled={deletingVideoId === item.id}
+                      onClick={() => void deleteVideo(item.id, item.title)}
+                    >
+                      {deletingVideoId === item.id ? "Deleting…" : "Delete"}
+                    </button>
+                  </div>
+                  {rowActionError && rowActionErrorVideoId === item.id && (
+                    <p className="library-error" role="alert">{rowActionError}</p>
                   )}
                   {copyError && copyErrorVideoId === item.id && <p className="library-error" role="alert">{copyError}</p>}
                 </article>

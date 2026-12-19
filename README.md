@@ -12,7 +12,7 @@ StreamBox is an MVP for uploading a video, processing it into adaptive-bitrate H
 - HLS is the VOD playback format. RTSP is a possible later live-ingest feature, not part of the upload flow.
 
 See [the architecture and system design](docs/architecture.md) for the flow, requirements, and design decisions.
-Coding agent instructions are in [AGENTS.md](AGENTS.md); see [the AI harness guide](docs/ai-harness.md) for how to use them.
+See [CONTRIBUTING.md](CONTRIBUTING.md) to install the development dependencies and run StreamBox locally. Coding agent instructions are in [AGENTS.md](AGENTS.md); see [the AI harness guide](docs/ai-harness.md) for how to use them.
 
 ## Repository layout
 
@@ -39,7 +39,7 @@ Prerequisites: Python 3.12+, Node.js 20+, Docker Compose, and FFmpeg. From the r
 
 1. Copy `.env.example` to `.env` and adjust values as needed.
 2. Start the local database with `docker compose up -d postgres`.
-3. Install the backend package with `python -m pip install -e ./backend`.
+3. Install the backend package and its Python dependencies with `python -m pip install -r requirements.txt`.
 4. Apply the database schema with `cd backend && alembic upgrade head`.
 5. Run the API with `uvicorn streambox.api.main:app --reload --app-dir backend/src`.
 6. In another terminal, install and run the web app with `cd apps/web && npm install && npm run dev`.
