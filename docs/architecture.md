@@ -4,6 +4,10 @@
 
 A user uploads a video file and receives a unique browser page that plays an adaptive-bitrate HLS stream. The original upload is private to the service; playback assets are served through a stable URL. Authentication, public discovery, live broadcasting, and advanced editing are outside the first MVP.
 
+## Proposed progressive upload extension
+
+[Progressive upload and playback](progressive-streaming.md) describes a proposed design for starting HLS playback before an upload finishes. It is not implemented; the current upload-first flow and API contract below remain the implemented behavior. The proposal keeps the API and worker separate and adds resumable upload sessions, a streamable-input format gate, and event-playlist publication.
+
 ## Protocol decisions
 
 - **HLS is the playback format.** The worker creates a master playlist, variant playlists, and media segments. Browsers use native HLS where available; hls.js supplies playback on browsers that need Media Source Extensions.
