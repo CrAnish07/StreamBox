@@ -3,6 +3,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from streambox.core.config import get_settings
+
 
 class InvalidMediaError(ValueError):
     def __init__(self, message: str, reason: str = "invalid_media") -> None:
@@ -23,10 +25,11 @@ class MediaInfo:
 
 
 def probe_video(path: Path, timeout_seconds: int = 30) -> MediaInfo:
+    settings = get_settings()
     try:
         result = subprocess.run(
             [
-                "ffprobe",
+                settings.ffprobe_binary,
                 "-v",
                 "error",
                 "-protocol_whitelist",
