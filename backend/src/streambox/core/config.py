@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     storage_root: Path = PROJECT_ROOT / "var" / "media"
     max_upload_bytes: int = 2_147_483_648
     probe_timeout_seconds: int = 120
+    ffmpeg_binary: str = "ffmpeg"
+    ffprobe_binary: str = "ffprobe"
     max_input_duration_seconds: int = 7_200
     max_input_width: int = 3_840
     max_input_height: int = 2_160
