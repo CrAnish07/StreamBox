@@ -1,0 +1,21 @@
+{
+  "scanned": "2026-12-22",
+  "findings": {
+    "fonts": "Inter with system sans fallbacks in apps/web/src/styles.css",
+    "palette": "dark navy surfaces with a lime accent in apps/web/src/styles.css",
+    "motion": "no motion library; CSS only",
+    "spacing": "handwritten CSS spacing values",
+    "framework": "React 18, TypeScript and Vite 6 under apps/web"
+  },
+  "preserve": [
+    "React components and direct path routing",
+    "API calls and contracts",
+    "chunked upload progress and resume behavior",
+    "HLS playback and room synchronization"
+  ],
+  "introduce": [
+    "Hallmark Midnight tokens and surfaces",
+    "responsive layouts and visible interaction states",
+    "accessible focus and status treatments"
+  ]
+}

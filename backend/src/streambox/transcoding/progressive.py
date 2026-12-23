@@ -4,6 +4,8 @@ from pathlib import Path
 
 
 RENDITIONS = (("480p", 480, 450_000), ("720p", 720, 1_200_000))
+SEGMENT_SECONDS = 5
+PLAYBACK_START_SEGMENTS = 2
 
 
 def start_progressive_hls(
@@ -73,9 +75,9 @@ def start_progressive_hls(
                 "-bufsize",
                 str(bitrate * 2),
                 "-force_key_frames",
-                "expr:gte(t,n_forced*6)",
+                f"expr:gte(t,n_forced*{SEGMENT_SECONDS})",
                 "-hls_time",
-                "6",
+                str(SEGMENT_SECONDS),
                 "-hls_playlist_type",
                 "event",
                 "-hls_flags",
@@ -112,7 +114,9 @@ def has_playable_hls(output_dir: Path) -> bool:
         if not playlist.is_file():
             return False
         entries = _segment_entries(playlist)
-        if not entries or not all((playlist.parent / entry).is_file() for entry in entries):
+        if len(entries) < PLAYBACK_START_SEGMENTS or not all(
+            (playlist.parent / entry).is_file() for entry in entries
+        ):
             return False
     return True
 

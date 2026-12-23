@@ -68,7 +68,9 @@ def create_upload_session(
         state="open",
         expires_at=now + timedelta(seconds=settings.upload_session_ttl_seconds),
     )
-    session.add_all([video, upload])
+    session.add(video)
+    session.flush()
+    session.add(upload)
     session.commit()
     session.refresh(video)
     session.refresh(upload)

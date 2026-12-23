@@ -75,4 +75,4 @@ The watch link uses `PUBLIC_WEB_BASE_URL`, and the HLS playlist URL uses `MEDIA_
 
 ## Current scaffold status
 
-Video and processing-job persistence, multipart upload intake, a separate polling worker, local HLS delivery, and the web upload/status/watch flow are implemented. Invite-only account registration, cookie sessions, owner-scoped upload/status/listing, and the account library are also implemented. Password recovery, email verification, deletion, and private playback are not implemented.
+Video and processing-job persistence, multipart upload intake, a separate polling worker, local HLS delivery, and the web upload/status/watch flow are implemented. Invite-only account registration, cookie sessions, owner-scoped upload/status/listing, and the account library are also implemented. Invite-only watch rooms support up to four account members, shared playback controls, and persisted text chat; room membership does not make existing bearer HLS links private. Password recovery, email verification, and private playback are not implemented.

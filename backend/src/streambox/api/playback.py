@@ -12,6 +12,7 @@ router = APIRouter(prefix="/api/playback", tags=["playback"])
 class PlaybackResponse(BaseModel):
     title: str
     hls_url: str
+    is_live: bool
 
 
 @router.get("/{public_id}", response_model=PlaybackResponse)
@@ -19,7 +20,11 @@ def read_playback(public_id: str, session: Session = Depends(get_db)) -> Playbac
     result = get_ready_playback(session, public_id)
     if result is None:
         raise HTTPException(status_code=404, detail="Video not found or not ready.")
-    title, storage_prefix = result
+    title, storage_prefix, is_live = result
     media_base_url = get_settings().media_base_url.rstrip("/")
     relative_path = storage_prefix.removeprefix("hls/")
-    return PlaybackResponse(title=title, hls_url=f"{media_base_url}/{relative_path}/master.m3u8")
+    return PlaybackResponse(
+        title=title,
+        hls_url=f"{media_base_url}/{relative_path}/master.m3u8",
+        is_live=is_live,
+    )

@@ -145,3 +145,40 @@ class UploadChunk(Base):
     start_offset: Mapped[int] = mapped_column(BigInteger)
     byte_length: Mapped[int] = mapped_column(BigInteger)
     sha256: Mapped[str] = mapped_column(String(64))
+
+
+class WatchRoom(Base):
+    __tablename__ = "watch_rooms"
+    __table_args__ = (CheckConstraint("member_count <= 4", name="ck_watch_rooms_member_count"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    video_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("videos.id", ondelete="CASCADE"), index=True)
+    owner_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    invite_token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    member_count: Mapped[int] = mapped_column(Integer, default=1)
+    is_open: Mapped[bool] = mapped_column(default=True)
+    playback_position: Mapped[float] = mapped_column(default=0)
+    is_playing: Mapped[bool] = mapped_column(default=False)
+    playback_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    sequence: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class WatchRoomMember(Base):
+    __tablename__ = "watch_room_members"
+    __table_args__ = (UniqueConstraint("room_id", "user_id", name="uq_watch_room_member"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    room_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("watch_rooms.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class WatchRoomMessage(Base):
+    __tablename__ = "watch_room_messages"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    room_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("watch_rooms.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"))
+    body: Mapped[str] = mapped_column(String(1000))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

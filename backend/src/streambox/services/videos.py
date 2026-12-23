@@ -101,6 +101,7 @@ def delete_user_video(
 
     delete_storage_key(storage_root, video.original_key)
     delete_storage_key(storage_root, video.hls_prefix)
+    delete_storage_key(storage_root, f"rendition-cache/{video.id.hex}")
     upload = session.scalar(select(UploadSession).where(UploadSession.video_id == video.id))
     if upload is not None:
         remove_upload_chunks(storage_root, upload.id)

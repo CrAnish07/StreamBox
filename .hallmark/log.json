@@ -1,0 +1,40 @@
+[
+ {
+  "shape": "app screen",
+  "theme": "Midnight",
+  "axes": [
+   "dark",
+   "grotesk-sans",
+   "cool"
+  ],
+  "hero": "account library with upload controls",
+  "nav": "edge-aligned wordmark and account actions",
+  "footer": "none",
+  "imagery": "player and library rows",
+  "photos": [],
+  "entry": "upload and share videos",
+  "fingerprint": [
+   "app-shell",
+   "dark-blue",
+   "library-rows",
+   "player",
+   "edge-nav",
+   "no-footer"
+  ],
+  "sections": [
+   "account access",
+   "upload status",
+   "video library",
+   "watch player",
+   "room chat"
+  ],
+  "signature": "video player and library rows",
+  "waived": [
+   "F7 shared control geometry",
+   "28b playback contract has no poster field"
+  ],
+  "prompt": "Hallmark redesign apps/web as a cohesive StreamBox video library and sharing app",
+  "date": "2026-12-22",
+  "mode": "build"
+ }
+]
