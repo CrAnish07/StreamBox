@@ -16,6 +16,9 @@ class TranscodingError(RuntimeError):
     pass
 
 
+SEGMENT_SECONDS = 5
+
+
 def _renditions(info: MediaInfo) -> list[tuple[str, int, int, int]]:
     tiers = [(480, 800_000), (720, 2_500_000)]
     available = [tier for tier in tiers if tier[0] <= info.height]
@@ -203,9 +206,9 @@ def create_hls(
             command.extend(
                 [
                     "-force_key_frames",
-                    "expr:gte(t,n_forced*6)",
+                    f"expr:gte(t,n_forced*{SEGMENT_SECONDS})",
                     "-hls_time",
-                    "6",
+                    str(SEGMENT_SECONDS),
                     "-hls_playlist_type",
                     "vod",
                     "-hls_flags",

@@ -33,6 +33,14 @@ media/
 .idea/
 .vscode
 
+# Local agent tooling
+/.agent/skills/impeccable/
+/.agents/
+/.claude/
+/.codex/
+/.gemini/
+/.hallmark/
+
 docs/startup.md/
 /docs/startup.md
 target/

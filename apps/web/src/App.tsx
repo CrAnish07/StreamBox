@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import VideoPlayer from "./VideoPlayer";
+import WatchRoomPage from "./WatchRoomPage";
 
-type VideoStatus = "uploading" | "queued" | "processing" | "ready" | "failed";
+type VideoStatus = "uploading" | "queued" | "processing" | "streaming" | "ready" | "failed";
 
 type VideoInfo = {
   id: string;
@@ -11,6 +12,40 @@ type VideoInfo = {
   watch_url: string | null;
   error_message: string | null;
 };
+
+type PendingUpload = {
+  video_id: string;
+  upload_id: string;
+  chunk_size: number;
+  expected_bytes: number;
+  file_name: string;
+  last_modified: number;
+  fingerprint: string;
+  title: string;
+};
+
+async function fingerprintFile(file: File): Promise<string> {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("This browser can't safely resume uploads. Use a current browser on localhost or HTTPS.");
+  }
+  const sampleSize = 64 * 1024;
+  const first = new Uint8Array(await file.slice(0, sampleSize).arrayBuffer());
+  const last = new Uint8Array(
+    await file.slice(Math.max(0, file.size - sampleSize), file.size).arrayBuffer(),
+  );
+  const samples = new Uint8Array(first.length + last.length);
+  samples.set(first);
+  samples.set(last, first.length);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", samples));
+  return Array.from(digest, (value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+function pendingMatchesFile(pending: PendingUpload | null, file: File): boolean {
+  return pending !== null
+    && pending.file_name === file.name
+    && pending.expected_bytes === file.size
+    && pending.last_modified === file.lastModified;
+}
 
 function WatchPage({ publicId }: { publicId: string }) {
   return (
@@ -23,7 +58,6 @@ function WatchPage({ publicId }: { publicId: string }) {
         <span className="status">Shared video</span>
       </header>
       <section className="watch-content">
-        <p className="eyebrow">STREAMBOX VIDEO</p>
         <h1 className="watch-heading">Watch video</h1>
         <VideoPlayer publicId={publicId} />
       </section>
@@ -42,6 +76,8 @@ function errorFromResponse(responseText: string, fallback = "The upload could no
 
 export default function App() {
   const watchMatch = window.location.pathname.match(/^\/watch\/([^/]+)\/?$/);
+  const roomMatch = window.location.pathname.match(/^\/room\/([^/]+)\/?$/);
+  if (roomMatch) return <WatchRoomPage inviteToken={decodeURIComponent(roomMatch[1])} />;
   return watchMatch ? <WatchPage publicId={decodeURIComponent(watchMatch[1])} /> : <AccountGate />;
 }
 
@@ -104,7 +140,6 @@ function AuthPage({ onAuthenticated }: { onAuthenticated: (user: UserInfo) => vo
       </header>
       <div className="auth-content">
         <section className="intro">
-          <p className="eyebrow">STREAMBOX ACCOUNT</p>
           <h1>{mode === "login" ? "Sign in to your library." : "Create your account."}</h1>
           <p className="lede">
             Your uploads and processing status are visible only to your account. Watch links remain shareable.
@@ -167,6 +202,15 @@ function AuthPage({ onAuthenticated }: { onAuthenticated: (user: UserInfo) => vo
 function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
+  const pendingStorageKey = `streambox_pending_upload_${user.id}`;
+  const [pendingUpload, setPendingUpload] = useState<PendingUpload | null>(() => {
+    try {
+      const saved = localStorage.getItem(pendingStorageKey);
+      return saved ? (JSON.parse(saved) as PendingUpload) : null;
+    } catch {
+      return null;
+    }
+  });
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [video, setVideo] = useState<VideoInfo | null>(null);
@@ -184,7 +228,15 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
   const [rowActionErrorVideoId, setRowActionErrorVideoId] = useState<string | null>(null);
   const [cancellingVideoId, setCancellingVideoId] = useState<string | null>(null);
   const [deletingVideoId, setDeletingVideoId] = useState<string | null>(null);
-  const requestRef = useRef<XMLHttpRequest | null>(null);
+
+  useEffect(() => {
+    try {
+      if (pendingUpload) localStorage.setItem(pendingStorageKey, JSON.stringify(pendingUpload));
+      else localStorage.removeItem(pendingStorageKey);
+    } catch {
+      // Upload continues for this page; persistence is best effort if storage is disabled.
+    }
+  }, [pendingStorageKey, pendingUpload]);
 
   useEffect(() => {
     let stopped = false;
@@ -236,7 +288,7 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
     };
   }, [videoId, video?.status]);
 
-  function uploadVideo() {
+  async function uploadVideo() {
     if (!file || uploading) return;
     setError(null);
     setVideo(null);
@@ -244,47 +296,163 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
     setProgress(0);
     setUploading(true);
 
-    const body = new FormData();
-    body.append("file", file);
-    if (title.trim()) body.append("title", title.trim());
-
-    const request = new XMLHttpRequest();
-    requestRef.current = request;
-    request.open("POST", "/api/videos");
-    request.upload.onprogress = (event) => {
-      if (event.lengthComputable) setProgress(Math.round((event.loaded / event.total) * 100));
-    };
-    request.onerror = () => {
-      setError("The server couldn't be reached. Check that the API is running and try again.");
-      setUploading(false);
-    };
-    request.onload = () => {
-      setUploading(false);
-      if (request.status !== 202) {
-        setError(errorFromResponse(request.responseText));
-        return;
+    const fileTitle = title.trim() || file.name.replace(/\.[^.]+$/, "");
+    try {
+      const fingerprint = await fingerprintFile(file);
+      if (
+        pendingUpload
+        && pendingMatchesFile(pendingUpload, file)
+        && pendingUpload.fingerprint !== fingerprint
+      ) {
+        setPendingUpload(null);
+        throw new Error(
+          "This file doesn't match the interrupted upload. Click Upload video again to start a new upload.",
+        );
       }
-      try {
-        const result = JSON.parse(request.responseText) as { id: string; status: VideoStatus };
-        setVideoId(result.id);
-        setVideo({
-          id: result.id,
-          title: title.trim() || file.name.replace(/\.[^.]+$/, ""),
-          status: result.status,
-          public_id: null,
-          watch_url: null,
-          error_message: null,
+      let upload: {
+        video_id: string;
+        upload_id: string;
+        chunk_size: number;
+        offset: number;
+      } | null = null;
+      let activeTitle = fileTitle;
+      if (
+        pendingUpload
+        && pendingMatchesFile(pendingUpload, file)
+        && pendingUpload.fingerprint === fingerprint
+      ) {
+        const head = await fetch(`/api/uploads/${pendingUpload.upload_id}`, { method: "HEAD" });
+        if (head.ok) {
+          const serverState = head.headers.get("Upload-State");
+          const serverLength = Number(head.headers.get("Upload-Length"));
+          const serverOffset = Number(head.headers.get("Upload-Offset"));
+          if (
+            serverLength === file.size
+            && Number.isFinite(serverOffset)
+            && ["open", "complete"].includes(serverState ?? "")
+          ) {
+            upload = {
+              video_id: pendingUpload.video_id,
+              upload_id: pendingUpload.upload_id,
+              chunk_size: pendingUpload.chunk_size,
+              offset: serverOffset,
+            };
+            activeTitle = pendingUpload.title;
+          }
+        } else if (head.status !== 404 && head.status !== 410) {
+          throw new Error(
+            errorFromResponse(await head.text(), `Couldn't resume upload (HTTP ${head.status}).`),
+          );
+        }
+      }
+      if (!upload) {
+        const created = await fetch("/api/uploads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: fileTitle, expected_bytes: file.size }),
         });
-      } catch {
-        setError("The server returned an unexpected response. Refresh and check your video status.");
+        if (!created.ok) {
+          throw new Error(
+            errorFromResponse(
+              await created.text(),
+              `Upload session creation failed (HTTP ${created.status}). Check that the API is running and migrations are applied.`,
+            ),
+          );
+        }
+        const createdUpload = (await created.json()) as {
+          video_id: string;
+          upload_id: string;
+          chunk_size: number;
+          offset: number;
+        };
+        upload = createdUpload;
+        setPendingUpload({
+          ...createdUpload,
+          expected_bytes: file.size,
+          file_name: file.name,
+          last_modified: file.lastModified,
+          fingerprint,
+          title: fileTitle,
+        });
       }
-    };
-    request.send(body);
+      let offset = upload.offset;
+      setProgress(Math.round((offset / file.size) * 100));
+      while (offset < file.size) {
+        const end = Math.min(offset + upload.chunk_size, file.size);
+        const chunk = file.slice(offset, end);
+        let response: Response;
+        try {
+          response = await fetch(`/api/uploads/${upload.upload_id}`, {
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/octet-stream",
+              "Upload-Offset": String(offset),
+            },
+            body: chunk,
+          });
+        } catch {
+          const head = await fetch(`/api/uploads/${upload.upload_id}`, { method: "HEAD" });
+          if (!head.ok) {
+            throw new Error(
+              "The upload connection was lost. Check that the API is running, then retry the upload.",
+            );
+          }
+          offset = Number(head.headers.get("Upload-Offset") ?? offset);
+          continue;
+        }
+        if (!response.ok) {
+          const recoveredOffset = Number(response.headers.get("Upload-Offset"));
+          if (response.status === 409 && Number.isFinite(recoveredOffset) && recoveredOffset > offset) {
+            offset = recoveredOffset;
+            setProgress(Math.round((offset / file.size) * 100));
+            continue;
+          }
+          throw new Error(
+            errorFromResponse(
+              await response.text(),
+              `Chunk upload failed (HTTP ${response.status}). Check the API logs and upload settings.`,
+            ),
+          );
+        }
+        const updated = (await response.json()) as { offset: number };
+        offset = updated.offset;
+        setProgress(Math.round((offset / file.size) * 100));
+      }
+
+      const completed = await fetch(`/api/uploads/${upload.upload_id}/complete`, { method: "POST" });
+      if (!completed.ok) {
+        throw new Error(
+          errorFromResponse(
+            await completed.text(),
+            `Upload finalization failed (HTTP ${completed.status}). Check the API logs.`,
+          ),
+        );
+      }
+      const result = (await completed.json()) as { id: string; status: VideoStatus };
+      setPendingUpload(null);
+      setVideoId(result.id);
+      setVideo({
+        id: result.id,
+        title: activeTitle,
+        status: result.status,
+        public_id: null,
+        watch_url: null,
+        error_message: null,
+      });
+    } catch (caught) {
+      setError(
+        caught instanceof TypeError
+          ? "Couldn't reach the StreamBox API. Start the API server and make sure PostgreSQL is available."
+          : caught instanceof Error
+            ? caught.message
+            : "The upload could not be completed. Check the API server and try again.",
+      );
+    } finally {
+      setUploading(false);
+    }
   }
 
   function resetUpload() {
-    requestRef.current?.abort();
-    requestRef.current = null;
     setVideoId(null);
     setVideo(null);
     setFile(null);
@@ -319,6 +487,22 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
         setCopyErrorVideoId(videoKey);
       }
       else setError(message);
+    }
+  }
+
+  async function createWatchRoom(videoKey: string) {
+    try {
+      const response = await fetch("/api/rooms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ video_id: videoKey }),
+      });
+      if (!response.ok) throw new Error(errorFromResponse(await response.text(), "Couldn't create a watch room."));
+      const result = await response.json() as { invite_token: string };
+      window.location.href = `/room/${encodeURIComponent(result.invite_token)}`;
+    } catch (caught) {
+      setRowActionError(caught instanceof Error ? caught.message : "Couldn't create a watch room.");
+      setRowActionErrorVideoId(videoKey);
     }
   }
 
@@ -359,6 +543,7 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
         setFile(null);
         setTitle("");
       }
+      if (pendingUpload?.video_id === videoKey) setPendingUpload(null);
     } catch (caught) {
       setRowActionError(caught instanceof Error ? caught.message : "Couldn't delete this video.");
       setRowActionErrorVideoId(videoKey);
@@ -390,6 +575,7 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
     uploading: "Uploading video…",
     queued: "Waiting for processing",
     processing: "Preparing your video for streaming…",
+    streaming: "Streaming while processing continues",
     ready: "Video processing complete",
     failed: "Processing failed",
   };
@@ -416,10 +602,9 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
       </header>
 
       <section className="intro">
-        <p className="eyebrow">UPLOAD · PROCESS · SHARE</p>
         <h1>Your videos, ready to stream.</h1>
         <p className="lede">
-          Upload an MP4, MOV, or MKV video and StreamBox will prepare it for adaptive streaming.
+          Upload an MP4, MOV, MKV, or MPEG-TS video. HLS segments become watchable as they are encoded. Fragmented MP4 and MPEG-TS can start before upload finishes; other files begin streaming after upload completes.
         </p>
       </section>
 
@@ -428,7 +613,12 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
           <>
             <div className="upload-icon" aria-hidden="true">↑</div>
             <h2 id="upload-heading">Upload a video</h2>
-            <p>MP4, MOV, or MKV, up to 2 GiB. Videos are processed locally by this MVP.</p>
+            <p>Up to 2 GiB. Compatible fragmented MP4 and MPEG-TS files can play before upload finishes. Videos are processed locally by this MVP.</p>
+            {pendingUpload && (
+              <p className="muted-message" role="status">
+                An upload for {pendingUpload.file_name} is saved. Choose the same file to resume from the server’s last confirmed chunk.
+              </p>
+            )}
             <label className="field-label" htmlFor="video-title">Title <span>(optional)</span></label>
             <input
               id="video-title"
@@ -442,11 +632,13 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
               <span>{file ? file.name : "Choose a video"}</span>
               <input
                 type="file"
-                accept=".mp4,.mov,.mkv,video/mp4,video/quicktime,video/x-matroska"
+                accept=".mp4,.mov,.mkv,.ts,video/mp4,video/quicktime,video/x-matroska,video/mp2t"
                 onChange={(event) => setFile(event.target.files?.[0] ?? null)}
               />
             </label>
-            <button type="button" disabled={!file} onClick={uploadVideo}>Upload video</button>
+            <button type="button" disabled={!file} onClick={uploadVideo}>
+              {file && pendingMatchesFile(pendingUpload, file) ? "Resume upload" : "Upload video"}
+            </button>
           </>
         )}
 
@@ -466,13 +658,13 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
             </div>
             <h2 id="upload-heading">{video?.title ?? "Your video"}</h2>
             <p className="video-state">{video ? statusText[video.status] : "Checking video status…"}</p>
-            {video?.status === "processing" && <progress aria-label="Video processing" />}
+            {(video?.status === "processing" || video?.status === "streaming") && <progress aria-label="Video processing" />}
             {(video?.error_message || pollError) && (
               <p className={video?.error_message ? "error-message" : "muted-message"}>
                 {video?.error_message ?? pollError}
               </p>
             )}
-            {video?.status === "ready" && video.watch_url && (
+            {(video?.status === "streaming" || video?.status === "ready") && video.watch_url && (
               <div className="share-actions">
                 <a className="watch-link" href={video.watch_url}>Open watch page</a>
                 <button
@@ -504,13 +696,17 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
       <section className="library" aria-labelledby="library-heading">
         <div className="library-heading">
           <div>
-            <p className="eyebrow">YOUR ACCOUNT</p>
             <h2 id="library-heading">Video library</h2>
           </div>
           <span className="library-count">{library.length} {library.length === 1 ? "video" : "videos"}</span>
         </div>
         {libraryLoading ? (
-          <p className="muted-message">Loading your videos…</p>
+          <div className="library-loading" role="status" aria-label="Loading your videos">
+            <span>Loading your videos…</span>
+            <i aria-hidden="true" />
+            <i aria-hidden="true" />
+            <i aria-hidden="true" />
+          </div>
         ) : libraryError && library.length === 0 ? (
           <div className="library-empty"><p className="error-message" role="alert">{libraryError}</p></div>
         ) : library.length === 0 ? (
@@ -528,14 +724,15 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
                     <h3 className="library-title">{item.title}</h3>
                     <span className={`status-pill ${item.status}`}>
                       <span className="status-dot" aria-hidden="true" />
-                      {item.status === "queued" ? "Queued" : item.status === "processing" ? "Processing" : item.status === "ready" ? "Ready" : "Failed"}
+                      {item.status === "queued" ? "Queued" : item.status === "processing" ? "Processing" : item.status === "streaming" ? "Streaming" : item.status === "ready" ? "Ready" : item.status === "failed" ? "Failed" : "Uploading"}
                     </span>
                     {item.status === "failed" && item.error_message && <p className="library-error">{item.error_message}</p>}
                   </div>
                   <div className="library-actions">
-                    {item.status === "ready" && item.watch_url && (
+                    {(item.status === "streaming" || item.status === "ready") && item.watch_url && (
                       <>
                       <a className="library-watch" href={item.watch_url}>Open video</a>
+                      <button className="library-copy" type="button" onClick={() => void createWatchRoom(item.id)}>Create watch room</button>
                       <button
                         className="library-copy"
                         type="button"
