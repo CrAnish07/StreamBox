@@ -22,9 +22,10 @@ from streambox.storage.resumable import (
     is_progressive_input_prefix,
     persist_chunk,
     read_upload_prefix,
+    remove_upload_chunks,
 )
 from streambox.storage.local import resolve_storage_key
-from streambox.transcoding.probe import InvalidMediaError, ProbeTimeoutError, validate_video
+from streambox.transcoding.probe import InvalidMediaError, validate_video
 
 
 class UploadSessionError(ValueError):
@@ -226,15 +227,17 @@ def complete_upload_session(
             video.original_key,
         )
         validate_video(source_path, settings.probe_timeout_seconds)
-    except (InvalidMediaError, ProbeTimeoutError) as exc:
+    except InvalidMediaError as exc:
+        if exc.reason in {"ffprobe_unavailable", "ffprobe_failed", "ffprobe_invalid_response"}:
+            session.rollback()
+            source_path.unlink(missing_ok=True)
+            raise
         session.rollback()
         video = session.get(Video, upload.video_id)
         upload = session.scalar(select(UploadSession).where(UploadSession.id == upload_id))
         if video is not None:
             video.status = VideoStatus.FAILED.value
-            video.failure_code = (
-                "probe_timeout" if isinstance(exc, ProbeTimeoutError) else "source_invalid"
-            )
+            video.failure_code = "source_invalid"
         if upload is not None:
             upload.state = "failed"
         job = (
@@ -248,6 +251,7 @@ def complete_upload_session(
             job.locked_by = None
         session.commit()
         source_path.unlink(missing_ok=True)
+        remove_upload_chunks(settings.storage_root, upload_id)
         raise
     except Exception:
         session.rollback()

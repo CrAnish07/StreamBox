@@ -23,9 +23,9 @@ type PendingUpload = {
   title: string;
 };
 
-async function fingerprintFile(file: File): Promise<string> {
+async function fingerprintFile(file: File): Promise<string | null> {
   if (!globalThis.crypto?.subtle) {
-    throw new Error("This browser can't safely resume uploads. Use a current browser on localhost or HTTPS.");
+    return null;
   }
   const sampleSize = 64 * 1024;
   const first = new Uint8Array(await file.slice(0, sampleSize).arrayBuffer());
@@ -35,8 +35,12 @@ async function fingerprintFile(file: File): Promise<string> {
   const samples = new Uint8Array(first.length + last.length);
   samples.set(first);
   samples.set(last, first.length);
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", samples));
-  return Array.from(digest, (value) => value.toString(16).padStart(2, "0")).join("");
+  try {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", samples));
+    return Array.from(digest, (value) => value.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return null;
+  }
 }
 
 function pendingMatchesFile(pending: PendingUpload | null, file: File): boolean {
@@ -301,6 +305,7 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
       if (
         pendingUpload
         && pendingMatchesFile(pendingUpload, file)
+        && fingerprint !== null
         && pendingUpload.fingerprint !== fingerprint
       ) {
         setPendingUpload(null);
@@ -365,7 +370,7 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
           offset: number;
         };
         upload = createdUpload;
-        setPendingUpload({
+        setPendingUpload(fingerprint === null ? null : {
           ...createdUpload,
           expected_bytes: file.size,
           file_name: file.name,
@@ -433,7 +438,8 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
       setVideo({
         id: result.id,
         title: activeTitle,
-        status: result.status,
+        // Fetch the full status before treating a completed retry as terminal.
+        status: "queued",
         public_id: null,
         watch_url: null,
         error_message: null,
@@ -660,7 +666,7 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
                 </button>
               </div>
             )}
-            {(video?.status === "queued" || video?.status === "processing") && (
+            {(video?.status === "queued" || video?.status === "processing" || video?.status === "streaming") && (
               <button
                 className="secondary-button"
                 type="button"
@@ -721,7 +727,7 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
                       </button>
                       </>
                     )}
-                    {(item.status === "queued" || item.status === "processing") && (
+                    {(item.status === "queued" || item.status === "processing" || item.status === "streaming") && (
                       <button
                         className="library-cancel"
                         type="button"

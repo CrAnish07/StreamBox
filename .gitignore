@@ -33,5 +33,13 @@ media/
 .idea/
 .vscode
 
+# Local agent tooling
+/.agent/
+/.agents/
+/.claude/
+/.codex/
+/.gemini/
+/.hallmark/
+
 docs/startup.md/
 /docs/startup.md

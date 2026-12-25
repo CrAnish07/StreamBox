@@ -86,6 +86,9 @@ def delete_user_video(
     if video is None:
         return False
 
+    upload = session.scalar(
+        select(UploadSession).where(UploadSession.video_id == video.id).with_for_update()
+    )
     job = session.scalar(
         select(ProcessingJob)
         .where(ProcessingJob.video_id == video.id)
@@ -101,7 +104,6 @@ def delete_user_video(
 
     delete_storage_key(storage_root, video.original_key)
     delete_storage_key(storage_root, video.hls_prefix)
-    upload = session.scalar(select(UploadSession).where(UploadSession.video_id == video.id))
     if upload is not None:
         remove_upload_chunks(storage_root, upload.id)
     if job is not None:

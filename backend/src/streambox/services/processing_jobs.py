@@ -95,7 +95,11 @@ def claim_next_job(session: Session, worker_id: str, settings: Settings) -> JobC
                 or_(
                     and_(
                         UploadSession.id.is_(None),
-                        Video.status.in_([VideoStatus.QUEUED.value, VideoStatus.PROCESSING.value]),
+                        Video.status.in_([
+                            VideoStatus.QUEUED.value,
+                            VideoStatus.PROCESSING.value,
+                            VideoStatus.STREAMING.value,
+                        ]),
                     ),
                     and_(
                         UploadSession.state == "complete",
@@ -316,6 +320,7 @@ def _feed_upload_to_ffmpeg(
                     .where(
                         UploadChunk.upload_id == upload_id,
                         UploadChunk.start_offset >= offset,
+                        UploadChunk.start_offset + UploadChunk.byte_length <= committed_bytes,
                     )
                     .order_by(UploadChunk.start_offset)
                 ).all()
@@ -604,4 +609,4 @@ def cleanup_expired_upload_sessions(settings: Settings) -> None:
                 job.updated_at = now
             expired_ids.append(upload.id)
     for upload_id in expired_ids:
-        remove_upload_chunks(settings.storage_root, upload_id)
+        _cleanup_upload_chunks(settings.storage_root, upload_id)
