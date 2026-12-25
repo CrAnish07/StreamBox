@@ -65,7 +65,9 @@ def stop_abandoned_video(
     video.status = VideoStatus.FAILED.value
     video.failure_code = "processing_cancelled"
     video.updated_at = now
-    upload = session.scalar(select(UploadSession).where(UploadSession.video_id == video.id))
+    upload = session.scalar(
+        select(UploadSession).where(UploadSession.video_id == video.id).with_for_update()
+    )
     upload_id = None
     if upload is not None and upload.state == "open":
         upload.state = "failed"
@@ -86,9 +88,6 @@ def delete_user_video(
     if video is None:
         return False
 
-    upload = session.scalar(
-        select(UploadSession).where(UploadSession.video_id == video.id).with_for_update()
-    )
     job = session.scalar(
         select(ProcessingJob)
         .where(ProcessingJob.video_id == video.id)
@@ -102,6 +101,9 @@ def delete_user_video(
     ):
         raise ActiveProcessingError
 
+    upload = session.scalar(
+        select(UploadSession).where(UploadSession.video_id == video.id).with_for_update()
+    )
     delete_storage_key(storage_root, video.original_key)
     delete_storage_key(storage_root, video.hls_prefix)
     delete_storage_key(storage_root, f"rendition-cache/{video.id.hex}")

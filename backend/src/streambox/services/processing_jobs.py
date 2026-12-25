@@ -645,7 +645,11 @@ def _record_failure(
                     video.status = VideoStatus.FAILED.value
                     video.failure_code = failure_code
                 if claim.upload_id is not None:
-                    upload = session.get(UploadSession, claim.upload_id)
+                    upload = session.scalar(
+                        select(UploadSession)
+                        .where(UploadSession.id == claim.upload_id)
+                        .with_for_update()
+                    )
                     if upload is not None and upload.state == "open":
                         upload.state = "failed"
             if video is not None:
@@ -727,19 +731,38 @@ def run_worker() -> None:
 
 def cleanup_expired_upload_sessions(settings: Settings) -> None:
     now = datetime.now(UTC)
-    expired_ids: list[uuid.UUID] = []
     with SessionLocal() as session, session.begin():
-        rows = session.execute(
-            select(UploadSession, Video, ProcessingJob)
-            .join(Video, Video.id == UploadSession.video_id)
-            .outerjoin(ProcessingJob, ProcessingJob.video_id == Video.id)
+        candidates = session.execute(
+            select(UploadSession.id, UploadSession.video_id)
             .where(
                 UploadSession.state == "open",
                 UploadSession.expires_at <= now,
             )
-            .with_for_update(of=UploadSession, skip_locked=True)
         ).all()
-        for upload, video, job in rows:
+        for upload_id, video_id in candidates:
+            job = session.scalar(
+                select(ProcessingJob)
+                .where(ProcessingJob.video_id == video_id)
+                .with_for_update(skip_locked=True)
+            )
+            if job is None and session.scalar(
+                select(ProcessingJob.id).where(ProcessingJob.video_id == video_id)
+            ) is not None:
+                continue  # Another transaction holds the job lock.
+            upload = session.scalar(
+                select(UploadSession)
+                .where(
+                    UploadSession.id == upload_id,
+                    UploadSession.state == "open",
+                    UploadSession.expires_at <= now,
+                )
+                .with_for_update(skip_locked=True)
+            )
+            if upload is None:
+                continue
+            video = session.get(Video, video_id)
+            if video is None:
+                continue
             if (
                 job is not None
                 and job.status == JobStatus.PROCESSING.value
@@ -760,6 +783,10 @@ def cleanup_expired_upload_sessions(settings: Settings) -> None:
                 job.lease_until = None
                 job.locked_by = None
                 job.updated_at = now
-            expired_ids.append(upload.id)
-    for upload_id in expired_ids:
+    # Retry cleanup of closed sessions if an earlier filesystem operation failed.
+    with SessionLocal() as session:
+        failed_ids = session.scalars(
+            select(UploadSession.id).where(UploadSession.state == "failed")
+        ).all()
+    for upload_id in failed_ids:
         _cleanup_upload_chunks(settings.storage_root, upload_id)

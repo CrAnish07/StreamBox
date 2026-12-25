@@ -1,3 +1,4 @@
+import logging
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -26,6 +27,15 @@ from streambox.storage.resumable import (
 )
 from streambox.storage.local import resolve_storage_key
 from streambox.transcoding.probe import InvalidMediaError, validate_video
+
+logger = logging.getLogger(__name__)
+
+
+def _remove_staged_source(path: Path, upload_id: uuid.UUID) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("upload_source_cleanup_failed upload_id=%s", upload_id)
 
 
 class UploadSessionError(ValueError):
@@ -193,14 +203,12 @@ def complete_upload_session(
     owner_id: uuid.UUID,
     settings: Settings,
 ) -> Video:
-    upload, video = _get_owned_upload(session, upload_id, owner_id, lock=True)
-    now = datetime.now(UTC)
+    upload, video = _get_owned_upload(session, upload_id, owner_id, lock=False)
     if upload.state == "complete":
         return video
-    if upload.state != "open" or upload.expires_at <= now:
+    if upload.state != "open" or upload.expires_at <= datetime.now(UTC):
         raise UploadSessionError(
-            "session_closed",
-            "This upload session is closed or expired.",
+            "session_closed", "This upload session is closed or expired.",
             offset=upload.committed_bytes,
         )
     if upload.committed_bytes != upload.expected_bytes:
@@ -210,7 +218,7 @@ def complete_upload_session(
 
     chunks = session.scalars(
         select(UploadChunk)
-        .where(UploadChunk.upload_id == upload.id)
+        .where(UploadChunk.upload_id == upload_id)
         .order_by(UploadChunk.start_offset)
     ).all()
     cursor = 0
@@ -221,54 +229,67 @@ def complete_upload_session(
     if cursor != upload.expected_bytes:
         raise UploadSessionError("chunk_gap", "The upload is missing data.", offset=cursor)
 
-    source_path = resolve_storage_key(settings.storage_root, video.original_key)
+    original_key = video.original_key
+    staged_key = f"{original_key}.{uuid.uuid4().hex}.validating"
+    staged_path = resolve_storage_key(settings.storage_root, staged_key)
+    chunk_keys = [f"uploads/{upload_id.hex}/chunks/{chunk.start_offset:016x}" for chunk in chunks]
+    # Each attempt owns its staging file. Release the read transaction during probing.
+    session.rollback()
     try:
-        assemble_upload(
-            settings.storage_root,
-            (f"uploads/{upload.id.hex}/chunks/{chunk.start_offset:016x}" for chunk in chunks),
-            video.original_key,
+        invalid = None
+        try:
+            assemble_upload(settings.storage_root, chunk_keys, staged_key)
+            validate_video(staged_path, settings.probe_timeout_seconds)
+        except InvalidMediaError as exc:
+            if exc.reason in {"ffprobe_unavailable", "ffprobe_failed", "ffprobe_invalid_response"}:
+                raise
+            invalid = exc
+
+        # Lock the job before the upload, then recheck in case another attempt finished.
+        job = session.scalar(
+            select(ProcessingJob)
+            .join(UploadSession, UploadSession.video_id == ProcessingJob.video_id)
+            .join(Video, Video.id == ProcessingJob.video_id)
+            .where(UploadSession.id == upload_id, Video.owner_id == owner_id)
+            .with_for_update(of=ProcessingJob)
         )
-        validate_video(source_path, settings.probe_timeout_seconds)
-    except InvalidMediaError as exc:
-        if exc.reason in {"ffprobe_unavailable", "ffprobe_failed", "ffprobe_invalid_response"}:
-            session.rollback()
-            source_path.unlink(missing_ok=True)
-            raise
-        session.rollback()
-        video = session.get(Video, upload.video_id)
-        upload = session.scalar(select(UploadSession).where(UploadSession.id == upload_id))
-        if video is not None:
+        upload, video = _get_owned_upload(session, upload_id, owner_id, lock=True)
+        if upload.state == "complete":
+            return video
+        if upload.state != "open" or upload.expires_at <= datetime.now(UTC):
+            raise UploadSessionError(
+                "session_closed", "This upload session is closed or expired.",
+                offset=upload.committed_bytes,
+            )
+        if invalid is not None:
             video.status = VideoStatus.FAILED.value
             video.failure_code = "source_invalid"
-        if upload is not None:
             upload.state = "failed"
-        job = (
-            session.scalar(select(ProcessingJob).where(ProcessingJob.video_id == video.id))
-            if video is not None
-            else None
-        )
-        if job is not None:
-            job.status = JobStatus.FAILED.value
-            job.lease_until = None
-            job.locked_by = None
+            if job is not None:
+                job.status = JobStatus.FAILED.value
+                job.lease_until = None
+                job.locked_by = None
+            session.commit()
+            try:
+                remove_upload_chunks(settings.storage_root, upload_id)
+            except OSError:
+                logger.warning("upload_chunk_cleanup_failed upload_id=%s", upload_id)
+            raise invalid
+
+        staged_path.replace(resolve_storage_key(settings.storage_root, original_key))
+        upload.state = "complete"
+        upload.updated_at = datetime.now(UTC)
+        if job is None:
+            video.job = ProcessingJob(status=JobStatus.PENDING.value)
+            video.status = VideoStatus.QUEUED.value
+        elif job.status == JobStatus.PENDING.value:
+            video.status = VideoStatus.QUEUED.value
+        video.failure_code = None
         session.commit()
-        source_path.unlink(missing_ok=True)
-        remove_upload_chunks(settings.storage_root, upload_id)
-        raise
+        session.refresh(video)
+        return video
     except Exception:
         session.rollback()
-        source_path.unlink(missing_ok=True)
         raise
-
-    upload.state = "complete"
-    upload.updated_at = now
-    job = session.scalar(select(ProcessingJob).where(ProcessingJob.video_id == video.id))
-    if job is None:
-        video.job = ProcessingJob(status=JobStatus.PENDING.value)
-        video.status = VideoStatus.QUEUED.value
-    elif job.status == JobStatus.PENDING.value:
-        video.status = VideoStatus.QUEUED.value
-    video.failure_code = None
-    session.commit()
-    session.refresh(video)
-    return video
+    finally:
+        _remove_staged_source(staged_path, upload_id)
