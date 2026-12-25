@@ -41,13 +41,11 @@ Prerequisites: Python 3.12+, Node.js 20+, Docker Compose, and FFmpeg. From the r
 2. Start the local database with `docker compose up -d postgres`.
 3. Install the backend package and its Python dependencies with `python -m pip install -r requirements.txt`.
 4. Apply the database schema with `cd backend && alembic upgrade head`.
-5. Run the API with `uvicorn streambox.api.main:app --reload --app-dir backend/src`.
+5. Start the API, worker, and media server together from the repository root with `python -m streambox.dev`.
 6. In another terminal, install and run the web app with `cd apps/web && npm install && npm run dev`.
-7. Start the worker in a separate terminal with `cd backend && python -m streambox.worker`.
-8. Start local HLS delivery in a separate terminal with `cd backend && python -m streambox.media`.
 
-The API and worker are intentionally separate processes. They share configuration, domain models, and storage adapters from the same Python package. Relative storage paths and `.env` are resolved from the repository root, regardless of the process working directory.
 
+The API, worker, and media server can be started together using `python -m streambox.dev`. The worker continuously polls the database for new processing jobs, so newly uploaded videos are processed automatically without restarting it. All services share configuration, domain models, and storage adapters from the same Python package. Relative storage paths and `.env` are resolved from the repository root, regardless of the process working directory.
 ### Accounts and access
 
 The API uses invite-only email/password accounts. Set `AUTH_INVITE_CODE` to a high-entropy invite shared with the people allowed to register, and `SESSION_SECRET_KEY` to a separate random value of at least 32 characters before starting the API. For example, generate each value with `openssl rand -hex 32`. Apply the latest Alembic migration before starting. Sessions use an HttpOnly, SameSite=Lax cookie; production cookies require HTTPS because they are marked Secure outside `APP_ENV=development`.
@@ -77,4 +75,4 @@ Uploads also work over plain HTTP on the LAN. Browsers that disable Web Crypto o
 
 ## Current scaffold status
 
-Video and processing-job persistence, multipart upload intake, a separate polling worker, local HLS delivery, and the web upload/status/watch flow are implemented. Invite-only account registration, cookie sessions, owner-scoped upload/status/listing, and the account library are also implemented. Password recovery, email verification, deletion, and private playback are not implemented.
+Video and processing-job persistence, multipart upload intake, a separate polling worker, local HLS delivery, and the web upload/status/watch flow are implemented. Invite-only account registration, cookie sessions, owner-scoped upload/status/listing, and the account library are also implemented. Invite-only watch rooms support up to four account members, shared playback controls, and persisted text chat; room membership does not make existing bearer HLS links private. Password recovery, email verification, and private playback are not implemented.

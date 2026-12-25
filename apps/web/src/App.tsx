@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import VideoPlayer from "./VideoPlayer";
+import WatchRoomPage from "./WatchRoomPage";
 
 type VideoStatus = "uploading" | "queued" | "processing" | "streaming" | "ready" | "failed";
 
@@ -61,7 +62,6 @@ function WatchPage({ publicId }: { publicId: string }) {
         <span className="status">Shared video</span>
       </header>
       <section className="watch-content">
-        <p className="eyebrow">STREAMBOX VIDEO</p>
         <h1 className="watch-heading">Watch video</h1>
         <VideoPlayer publicId={publicId} />
       </section>
@@ -80,6 +80,8 @@ function errorFromResponse(responseText: string, fallback = "The upload could no
 
 export default function App() {
   const watchMatch = window.location.pathname.match(/^\/watch\/([^/]+)\/?$/);
+  const roomMatch = window.location.pathname.match(/^\/room\/([^/]+)\/?$/);
+  if (roomMatch) return <WatchRoomPage inviteToken={decodeURIComponent(roomMatch[1])} />;
   return watchMatch ? <WatchPage publicId={decodeURIComponent(watchMatch[1])} /> : <AccountGate />;
 }
 
@@ -142,7 +144,6 @@ function AuthPage({ onAuthenticated }: { onAuthenticated: (user: UserInfo) => vo
       </header>
       <div className="auth-content">
         <section className="intro">
-          <p className="eyebrow">STREAMBOX ACCOUNT</p>
           <h1>{mode === "login" ? "Sign in to your library." : "Create your account."}</h1>
           <p className="lede">
             Your uploads and processing status are visible only to your account. Watch links remain shareable.
@@ -495,6 +496,22 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
     }
   }
 
+  async function createWatchRoom(videoKey: string) {
+    try {
+      const response = await fetch("/api/rooms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ video_id: videoKey }),
+      });
+      if (!response.ok) throw new Error(errorFromResponse(await response.text(), "Couldn't create a watch room."));
+      const result = await response.json() as { invite_token: string };
+      window.location.href = `/room/${encodeURIComponent(result.invite_token)}`;
+    } catch (caught) {
+      setRowActionError(caught instanceof Error ? caught.message : "Couldn't create a watch room.");
+      setRowActionErrorVideoId(videoKey);
+    }
+  }
+
   async function stopProcessingVideo(videoKey: string) {
     setRowActionError(null);
     setRowActionErrorVideoId(null);
@@ -564,7 +581,7 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
     uploading: "Uploading video…",
     queued: "Waiting for processing",
     processing: "Preparing your video for streaming…",
-    streaming: "Streaming while the upload continues",
+    streaming: "Streaming while processing continues",
     ready: "Video processing complete",
     failed: "Processing failed",
   };
@@ -591,10 +608,9 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
       </header>
 
       <section className="intro">
-        <p className="eyebrow">UPLOAD · PROCESS · SHARE</p>
         <h1>Your videos, ready to stream.</h1>
         <p className="lede">
-          Upload an MP4, MOV, MKV, or MPEG-TS video. Compatible fragmented MP4 and MPEG-TS files can start streaming while they upload; other files are processed after upload.
+          Upload an MP4, MOV, MKV, or MPEG-TS video. HLS segments become watchable as they are encoded. Fragmented MP4 and MPEG-TS can start before upload finishes; other files begin streaming after upload completes.
         </p>
       </section>
 
@@ -606,7 +622,7 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
             <p>Up to 2 GiB. Compatible fragmented MP4 and MPEG-TS files can play before upload finishes. Videos are processed locally by this MVP.</p>
             {pendingUpload && (
               <p className="muted-message" role="status">
-                An upload for {pendingUpload.file_name} is saved. Choose the same file to resume from the server's last confirmed chunk.
+                An upload for {pendingUpload.file_name} is saved. Choose the same file to resume from the server’s last confirmed chunk.
               </p>
             )}
             <label className="field-label" htmlFor="video-title">Title <span>(optional)</span></label>
@@ -686,13 +702,17 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
       <section className="library" aria-labelledby="library-heading">
         <div className="library-heading">
           <div>
-            <p className="eyebrow">YOUR ACCOUNT</p>
             <h2 id="library-heading">Video library</h2>
           </div>
           <span className="library-count">{library.length} {library.length === 1 ? "video" : "videos"}</span>
         </div>
         {libraryLoading ? (
-          <p className="muted-message">Loading your videos…</p>
+          <div className="library-loading" role="status" aria-label="Loading your videos">
+            <span>Loading your videos…</span>
+            <i aria-hidden="true" />
+            <i aria-hidden="true" />
+            <i aria-hidden="true" />
+          </div>
         ) : libraryError && library.length === 0 ? (
           <div className="library-empty"><p className="error-message" role="alert">{libraryError}</p></div>
         ) : library.length === 0 ? (
@@ -718,6 +738,7 @@ function UploadPage({ user, onLogout }: { user: UserInfo; onLogout: () => void }
                     {(item.status === "streaming" || item.status === "ready") && item.watch_url && (
                       <>
                       <a className="library-watch" href={item.watch_url}>Open video</a>
+                      <button className="library-copy" type="button" onClick={() => void createWatchRoom(item.id)}>Create watch room</button>
                       <button
                         className="library-copy"
                         type="button"

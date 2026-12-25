@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     progressive_probe_bytes: int = 16_777_216
     upload_session_ttl_seconds: int = 86_400
     probe_timeout_seconds: int = 120
+    ffmpeg_binary: str = "ffmpeg"
+    ffprobe_binary: str = "ffprobe"
     max_input_duration_seconds: int = 7_200
     max_input_width: int = 3_840
     max_input_height: int = 2_160
@@ -27,6 +29,10 @@ class Settings(BaseSettings):
     worker_heartbeat_seconds: int = 30
     transcode_timeout_seconds: int = 3_600
     progressive_timeout_seconds: int = 86_400
+    transcode_range_seconds: int = 30
+    transcode_workers: int = 2
+    rendition_cache_enabled: bool = True
+    rendition_cache_ttl_seconds: int = 2_592_000
     media_host: str = "127.0.0.1"
     media_port: int = 8_001
     media_base_url: str = "http://localhost:8001"

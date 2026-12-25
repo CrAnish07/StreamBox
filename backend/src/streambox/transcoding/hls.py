@@ -1,13 +1,22 @@
+import logging
+import queue
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
+from streambox.core.config import get_settings
 from streambox.transcoding.probe import MediaInfo
+
+logger = logging.getLogger(__name__)
 
 
 class TranscodingError(RuntimeError):
     pass
+
+
+SEGMENT_SECONDS = 5
 
 
 def _renditions(info: MediaInfo) -> list[tuple[str, int, int, int]]:
@@ -22,6 +31,91 @@ def _renditions(info: MediaInfo) -> list[tuple[str, int, int, int]]:
         width = min(info.width, int(info.width * height / info.height)) // 2 * 2
         outputs.append((f"{target_height}p", max(width, 2), max(height, 2), bitrate))
     return outputs
+
+
+def _run_ffmpeg_with_progress(
+    command: list[str],
+    *,
+    cwd: Path,
+    timeout_seconds: float,
+    duration_seconds: float,
+) -> None:
+    progress_queue: queue.Queue[str | None] = queue.Queue()
+
+    process = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        bufsize=1,
+        cwd=cwd,
+    )
+
+    def read_progress() -> None:
+        if process.stdout is None:
+            progress_queue.put(None)
+            return
+
+        for line in process.stdout:
+            progress_queue.put(line)
+        progress_queue.put(None)
+
+    reader = threading.Thread(target=read_progress, daemon=True)
+    reader.start()
+
+    deadline = time.monotonic() + timeout_seconds
+    last_logged = time.monotonic()
+    last_percent = 0.0
+
+    while True:
+        remaining = deadline - time.monotonic()
+
+        if remaining <= 0:
+            process.kill()
+            process.wait()
+            reader.join(timeout=1)
+            raise subprocess.TimeoutExpired(command, timeout_seconds)
+
+        try:
+            line = progress_queue.get(timeout=min(1.0, remaining))
+        except queue.Empty:
+            if process.poll() is not None:
+                break
+            continue
+
+        if line is None:
+            break
+
+        key, separator, value = line.strip().partition("=")
+        if not separator or key != "out_time_us":
+            continue
+
+        try:
+            processed_seconds = int(value) / 1_000_000
+        except ValueError:
+            continue
+
+        percent = min(100.0, processed_seconds / duration_seconds * 100)
+
+        if time.monotonic() - last_logged >= 5:
+            logger.info("transcode_progress percent=%.1f", percent)
+            last_logged = time.monotonic()
+            last_percent = percent
+
+    remaining = deadline - time.monotonic()
+    try:
+        return_code = process.wait(timeout=max(0, remaining))
+        reader.join(timeout=1)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise
+
+    if return_code != 0:
+        raise subprocess.CalledProcessError(return_code, command)
+
+    if last_percent < 100:
+        logger.info("transcode_progress percent=100.0")
 
 
 def create_hls(
@@ -56,11 +150,15 @@ def create_hls(
             )
 
         command = [
-            "ffmpeg",
+            get_settings().ffmpeg_binary,
             "-nostdin",
             "-hide_banner",
             "-v",
             "error",
+            "-stats_period",
+            "1",
+            "-progress",
+            "pipe:1",
             "-y",
             "-protocol_whitelist",
             "file,crypto,data",
@@ -108,9 +206,9 @@ def create_hls(
             command.extend(
                 [
                     "-force_key_frames",
-                    "expr:gte(t,n_forced*6)",
+                    f"expr:gte(t,n_forced*{SEGMENT_SECONDS})",
                     "-hls_time",
-                    "6",
+                    str(SEGMENT_SECONDS),
                     "-hls_playlist_type",
                     "vod",
                     "-hls_flags",
@@ -126,13 +224,11 @@ def create_hls(
         remaining_seconds = deadline - time.monotonic()
         if remaining_seconds <= 0:
             raise TranscodingError("transcode_timeout")
-        subprocess.run(
+        _run_ffmpeg_with_progress(
             command,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=True,
-            timeout=remaining_seconds,
             cwd=output_dir,
+            timeout_seconds=remaining_seconds,
+            duration_seconds=info.duration_seconds,
         )
 
         _write_master_playlist(output_dir, renditions, info.has_audio)
