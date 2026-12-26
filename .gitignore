@@ -34,7 +34,7 @@ media/
 .vscode
 
 # Local agent tooling
-/.agent/skills/impeccable/
+/.agent/
 /.agents/
 /.claude/
 /.codex/

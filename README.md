@@ -71,6 +71,8 @@ The default URLs use `localhost`, which works only on the computer running Strea
 
 The watch link uses `PUBLIC_WEB_BASE_URL`, and the HLS playlist URL uses `MEDIA_BASE_URL`. Keep LAN testing on a trusted network and use HTTPS for any public deployment. Do not port-forward the development servers directly to the internet.
 
+Uploads also work over plain HTTP on the LAN. Browsers that disable Web Crypto on that origin cannot save a fingerprint for resuming an interrupted upload; use HTTPS or localhost for resume support.
+
 ## Current scaffold status
 
 Video and processing-job persistence, multipart upload intake, a separate polling worker, local HLS delivery, and the web upload/status/watch flow are implemented. Invite-only account registration, cookie sessions, owner-scoped upload/status/listing, and the account library are also implemented. Invite-only watch rooms support up to four account members, shared playback controls, and persisted text chat; room membership does not make existing bearer HLS links private. Password recovery, email verification, and private playback are not implemented.

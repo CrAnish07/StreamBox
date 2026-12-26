@@ -23,6 +23,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_constraint("ck_videos_status", "videos", type_="check")
+    op.execute("UPDATE videos SET status = 'processing' WHERE status = 'streaming'")
     op.create_check_constraint(
         "ck_videos_status",
         "videos",

@@ -1,6 +1,7 @@
 import uuid
 from datetime import UTC, datetime
 
+from anyio import to_thread
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -103,26 +104,31 @@ async def write_upload_chunk(
                 detail="The upload chunk exceeds the configured size limit.",
             )
         body.extend(part)
-    try:
+    owner_id = user.id
+
+    def append_and_read() -> UploadSessionResponse:
         upload = append_upload_chunk(
             session,
             upload_id=upload_id,
-            owner_id=user.id,
+            owner_id=owner_id,
             offset=offset,
             data=bytes(body),
             settings=settings,
         )
+        video = session.get(Video, upload.video_id)
+        return UploadSessionResponse(
+            video_id=upload.video_id,
+            upload_id=upload.id,
+            chunk_size=settings.upload_chunk_bytes,
+            offset=upload.committed_bytes,
+            expected_bytes=upload.expected_bytes,
+            status=video.status if video is not None else "uploading",
+        )
+
+    try:
+        return await to_thread.run_sync(append_and_read)
     except UploadSessionError as exc:
         raise _http_error(exc) from exc
-    video = session.get(Video, upload.video_id)
-    return UploadSessionResponse(
-        video_id=upload.video_id,
-        upload_id=upload.id,
-        chunk_size=settings.upload_chunk_bytes,
-        offset=upload.committed_bytes,
-        expected_bytes=upload.expected_bytes,
-        status=video.status if video is not None else "uploading",
-    )
 
 
 @router.head("/{upload_id}", status_code=status.HTTP_200_OK)
